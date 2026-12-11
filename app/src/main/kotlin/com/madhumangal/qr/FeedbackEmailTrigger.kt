@@ -12,6 +12,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
 enum class FeedbackCategory(val label: String) {
     BUG("Bug Report"),
@@ -64,17 +66,28 @@ object FeedbackEmailTrigger {
         }
     }
 
+    internal fun encodeQueryComponent(value: String): String =
+        URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
+
     fun buildMailtoUriString(
         recipient: String = BuildConfig.FEEDBACK_EMAIL,
         subject: String,
         body: String,
     ): String {
         val cleanRecipient = recipient.trim()
-        require(cleanRecipient.contains("@")) { "Invalid feedback recipient email" }
-        val encodedRecipient = Uri.encode(cleanRecipient)
-        val encodedSubject = Uri.encode(subject)
-        val encodedBody = Uri.encode(body)
-        return "mailto:$encodedRecipient?subject=$encodedSubject&body=$encodedBody"
+        val atIndex = cleanRecipient.indexOf('@')
+        require(
+            atIndex > 0 &&
+                atIndex < cleanRecipient.lastIndex &&
+                cleanRecipient.indexOf('@', atIndex + 1) == -1
+        ) {
+            "Invalid feedback recipient email"
+        }
+        val localPart = encodeQueryComponent(cleanRecipient.substring(0, atIndex))
+        val domainPart = encodeQueryComponent(cleanRecipient.substring(atIndex + 1))
+        val encodedSubject = encodeQueryComponent(subject)
+        val encodedBody = encodeQueryComponent(body)
+        return "mailto:$localPart@$domainPart?subject=$encodedSubject&body=$encodedBody"
     }
 
     fun buildEmailIntent(

@@ -25,8 +25,18 @@ class FeedbackEmailTriggerTest {
         )
         assertEquals("android.intent.action.SENDTO", intent.action)
         val dataString = intent.dataString.orEmpty()
-        assertTrue(dataString.startsWith("mailto:${BuildConfig.FEEDBACK_EMAIL}"))
+        assertTrue(dataString.startsWith("mailto:${BuildConfig.FEEDBACK_EMAIL}?"))
         assertTrue(dataString.contains("Bug%20Report"))
+    }
+
+    @Test
+    fun `mailto uri builder preserves at-sign and encodes query parameters`() {
+        val uriString = FeedbackEmailTrigger.buildMailtoUriString(
+            subject = "Bug Report",
+            body = "Line 1\nLine 2",
+        )
+        assertTrue(BuildConfig.FEEDBACK_EMAIL.contains("@"))
+        assertTrue(uriString.startsWith("mailto:${BuildConfig.FEEDBACK_EMAIL}?subject=Bug%20Report&body=Line%201%0ALine%202"))
     }
 
     @Test
