@@ -1,0 +1,5 @@
+Madhu QR v0.1.0-dev.1
+* Initial dev release with ZXing 3.5.3 multi-QR decoding.
+* Supports VoiceInteractionSession PNG pipe, Quick Settings MediaProjection tile (with FLAG_SECURE notice), optional Shizuku hook, and ACTION_SEND image shares.
+* Zero CAMERA, STORAGE, INTERNET, or AccessibilityService permissions.
+* Added In-App Suggestions Box with zero-permission mailto: trigger.

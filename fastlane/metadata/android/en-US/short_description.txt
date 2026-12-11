@@ -1,0 +1,1 @@
+Zero-permission screen QR decoder powered by ZXing and open IPC.

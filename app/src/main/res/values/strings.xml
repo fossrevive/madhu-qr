@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tile_label">Scan Screen QR</string>
+    <string name="flag_secure_notice">Target screen is protected by FLAG_SECURE; screen capture was blocked by Android.</string>
+    <string name="notification_channel_name">Screen QR Capture</string>
+</resources>

@@ -1,0 +1,22 @@
+Categories:
+  - System
+  - Utility
+License: GPL-3.0-or-later
+AuthorName: Saurabh Kumar Goel
+SourceCode: https://github.com/Saurabhkumargoel/madhu-qr
+IssueTracker: https://github.com/Saurabhkumargoel/madhu-qr/issues
+Changelog: https://github.com/Saurabhkumargoel/madhu-qr/releases
+
+AutoName: Madhu QR
+Summary: Zero-permission screen QR decoder powered by ZXing and open IPC.
+
+RepoType: git
+Repo: https://github.com/Saurabhkumargoel/madhu-qr.git
+
+Builds:
+  # Planned F-Droid build entry once 1.0.0 is released.
+
+AutoUpdateMode: Version v%v
+UpdateCheckMode: Tags ^v[1-9]\d*\.\d+\.\d+$
+CurrentVersion: 0.1.0-dev.1
+CurrentVersionCode: 101

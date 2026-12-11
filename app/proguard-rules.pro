@@ -1,0 +1,3 @@
+-keep class dev.madhu.contract.** { *; }
+-keep class com.google.zxing.** { *; }
+-dontwarn java.awt.**
