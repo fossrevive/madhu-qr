@@ -1,6 +1,6 @@
 # Madhu QR
 
-Standalone, zero-permission Android screen & image QR decoder (`com.madhumangal.qr`, ~1–2 MB target, `GPL-3.0-or-later`).
+Standalone, zero-permission Android screen & image QR decoder (`io.github.fossrevive.qr`, ~1–2 MB target, `GPL-3.0-or-later`).
 
 ## Capabilities
 - **ZXing 3.5.3 Offline Multi-QR Decoder**: Decodes QR codes and barcodes strictly in memory.

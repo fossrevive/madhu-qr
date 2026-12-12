@@ -130,6 +130,7 @@ def _check_signing_and_email(root: pathlib.Path) -> list[str]:
         'includeInBundle = false',
         'buildConfigField("String", "FEEDBACK_EMAIL"',
         'resValue("string", "feedback_email"',
+        'applicationId = "io.github.fossrevive.qr"',
     ):
         if required not in gradle_text:
             errors.append(f"app/build.gradle.kts missing required rule: {required}")
@@ -161,8 +162,8 @@ def _check_fastlane_and_license(root: pathlib.Path) -> list[str]:
             val = path.read_text(encoding="utf-8").strip()
             if not val or len(val) > max_len:
                 errors.append(f"Fastlane {rel} must be 1..{max_len} chars (got {len(val)})")
-    if not (root / "fdroid" / "com.madhumangal.qr.yml").is_file():
-        errors.append("Missing fdroid/com.madhumangal.qr.yml")
+    if not (root / "fdroid" / "io.github.fossrevive.qr.yml").is_file():
+        errors.append("Missing fdroid/io.github.fossrevive.qr.yml")
     return errors
 
 
