@@ -48,7 +48,7 @@ interface ShizukuEnvironment {
 /**
  * On-demand 4-state Shizuku availability resolver for Shizuku screencap mode only.
  * Standard MediaProjection Quick Settings Tile, VoiceInteractionSession pipe, and
- * ACTION_SEND image/* flows must never query or prompt Shizuku.
+ * ACTION_SEND image flows must never query or prompt Shizuku.
  */
 object ShizukuAvailabilityResolver {
 
