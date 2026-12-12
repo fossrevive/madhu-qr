@@ -6,8 +6,6 @@
 package com.madhumangal.qr
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -17,9 +15,9 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import dev.madhu.contract.ScreenQrContract
+import org.json.JSONArray
 
 /**
  * Main screen & IPC entry point for Madhu QR.
@@ -148,14 +146,8 @@ class QrScanActivity : ComponentActivity() {
     }
 
     private fun runShizukuHook() {
-        when (ShizukuScreencapHook.queryStatus()) {
-            ShizukuHookStatus.UNAVAILABLE ->
-                Toast.makeText(this, "Shizuku not active; use Scan Screen instead.", Toast.LENGTH_SHORT).show()
-            ShizukuHookStatus.UNAUTHORIZED -> {
-                ShizukuScreencapHook.requestPermission()
-                Toast.makeText(this, "Requested Shizuku permission.", Toast.LENGTH_SHORT).show()
-            }
-            ShizukuHookStatus.READY -> applyOutcome(ShizukuScreencapHook.tryCaptureAndDecode(), returnToCaller = false)
+        ShizukuAvailabilityResolver.handleShizukuScreencapRequest(this) { outcome ->
+            applyOutcome(outcome, returnToCaller = false)
         }
     }
 
@@ -178,40 +170,81 @@ class QrScanActivity : ComponentActivity() {
     private fun renderDecodedResults(results: List<ScreenQrContract.QrResult>) {
         resultsContainer.removeAllViews()
         for (res in results) {
-            addResultCard("${res.format}: ${res.payload}", res.payload)
+            addResultCard(res.format, res.payload)
         }
     }
 
     private fun renderRawJsonResults(rawJson: String) {
         resultsContainer.removeAllViews()
-        addResultCard(rawJson, rawJson)
+        val parsedArray = runCatching { JSONArray(rawJson) }.getOrNull()
+        if (parsedArray != null && parsedArray.length() > 0) {
+            for (i in 0 until parsedArray.length()) {
+                val obj = parsedArray.optJSONObject(i) ?: continue
+                val payload = obj.optString("payload").takeIf { it.isNotBlank() } ?: continue
+                val format = obj.optString("format").ifBlank { "QR_CODE" }
+                addResultCard(format, payload)
+            }
+            if (resultsContainer.childCount > 0) return
+        }
+        addResultCard("QR_CODE", rawJson)
     }
 
-    private fun addResultCard(displayText: String, copyValue: String) {
+    private fun addResultCard(format: String, rawPayload: String) {
+        val parsed = QrPayloadParser.parse(rawPayload)
+        val strokeColor = if (parsed.unsafeSchemeRejected) "#EF4444" else "#38BDF8"
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 20, 24, 20)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#0F141C"))
                 cornerRadius = 18f
-                setStroke(2, Color.parseColor("#38BDF8"))
+                setStroke(2, Color.parseColor(strokeColor))
             }
         }
-        val text = TextView(this).apply {
-            this.text = displayText
+        val titleView = TextView(this).apply {
+            text = "$format • ${parsed.displayTitle}"
+            textSize = 12f
+            setTextColor(Color.parseColor(if (parsed.unsafeSchemeRejected) "#FCA5A5" else "#38BDF8"))
+        }
+        val subtitleView = TextView(this).apply {
+            text = parsed.displaySubtitle
             textSize = 14f
             setTextColor(Color.parseColor("#F8FAFC"))
+            setPadding(0, 4, 0, 4)
+        }
+        val rawView = TextView(this).apply {
+            text = parsed.rawText
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextIsSelectable(true)
+            setPadding(0, 0, 0, 12)
+        }
+        val buttonsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
         }
         val copyBtn = Button(this).apply {
-            this.text = "Copy Payload"
-            setOnClickListener {
-                getSystemService(ClipboardManager::class.java)
-                    ?.setPrimaryClip(ClipData.newPlainText("QR Payload", copyValue))
-                Toast.makeText(this@QrScanActivity, "Copied QR payload", Toast.LENGTH_SHORT).show()
-            }
+            text = "Copy"
+            setOnClickListener { QrActionDispatcher.copyPayload(this@QrScanActivity, parsed.rawText) }
         }
-        card.addView(text)
-        card.addView(copyBtn)
+        val shareBtn = Button(this).apply {
+            text = "Share"
+            setOnClickListener { QrActionDispatcher.sharePayload(this@QrScanActivity, parsed.rawText) }
+        }
+        buttonsRow.addView(copyBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        buttonsRow.addView(shareBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        QrActionDispatcher.openActionLabel(parsed)?.let { openLabel ->
+            val openBtn = Button(this).apply {
+                text = openLabel
+                setOnClickListener { QrActionDispatcher.openInApp(this@QrScanActivity, parsed) }
+            }
+            buttonsRow.addView(openBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+
+        card.addView(titleView)
+        card.addView(subtitleView)
+        card.addView(rawView)
+        card.addView(buttonsRow)
         resultsContainer.addView(card)
     }
 }
