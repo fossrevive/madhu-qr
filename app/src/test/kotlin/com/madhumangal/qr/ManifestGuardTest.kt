@@ -1,0 +1,77 @@
+/*
+ * Copyright 2026 Madhu Project Contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+package com.madhumangal.qr
+
+import android.content.Context
+import android.content.pm.PackageManager
+import java.io.File
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+@RunWith(RobolectricTestRunner::class)
+class ManifestGuardTest {
+
+    @Test
+    fun `manifest declares zero forbidden invasive permissions`() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val pkgInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS,
+        )
+        val requested = pkgInfo.requestedPermissions?.toSet().orEmpty()
+
+        val manifestFile = listOf(
+            File("app/src/main/AndroidManifest.xml"),
+            File("src/main/AndroidManifest.xml"),
+        ).firstOrNull { it.isFile } ?: error("Could not locate AndroidManifest.xml")
+        val manifestText = manifestFile.readText()
+
+        val forbidden = listOf(
+            "android.permission.CAMERA",
+            "android.permission.READ_EXTERNAL_STORAGE",
+            "android.permission.WRITE_EXTERNAL_STORAGE",
+            "android.permission.READ_MEDIA_IMAGES",
+            "android.permission.INTERNET",
+            "android.permission.BIND_ACCESSIBILITY_SERVICE",
+            "android.permission.QUERY_ALL_PACKAGES",
+        )
+        for (perm in forbidden) {
+            assertFalse("Forbidden permission found in merged manifest: $perm", perm in requested)
+            assertFalse("Forbidden permission found in source manifest: $perm", manifestText.contains(perm))
+        }
+        assertTrue(
+            "Expected FOREGROUND_SERVICE_MEDIA_PROJECTION in merged manifest",
+            "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" in requested,
+        )
+    }
+
+    @Test
+    fun `QrProjectionService registers MediaProjection callback before createVirtualDisplay`() {
+        val sourceFile = listOf(
+            File("app/src/main/kotlin/com/madhumangal/qr/QrProjectionService.kt"),
+            File("src/main/kotlin/com/madhumangal/qr/QrProjectionService.kt"),
+        ).firstOrNull { it.isFile } ?: error("Could not locate QrProjectionService.kt")
+
+        val text = sourceFile.readText()
+        val registerIndex = text.indexOf("projection.registerCallback(")
+        val createVdIndex = text.indexOf("projection.createVirtualDisplay(")
+        assertTrue("projection.registerCallback must exist in QrProjectionService", registerIndex >= 0)
+        assertTrue("projection.createVirtualDisplay must exist after registerCallback", createVdIndex > registerIndex)
+        assertTrue("maximumWindowMetrics must be used for API 30+ capture geometry", text.contains("maximumWindowMetrics"))
+    }
+
+    @Test
+    fun `QrScanActivity launches cleanly under Robolectric`() {
+        val controller = Robolectric.buildActivity(QrScanActivity::class.java).setup()
+        val activity = controller.get()
+        assertFalse(activity.isFinishing)
+    }
+}

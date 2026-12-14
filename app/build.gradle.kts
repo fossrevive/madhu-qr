@@ -5,6 +5,7 @@ import org.gradle.api.GradleException
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
 }
 
 val versionProps = Properties().apply {
@@ -45,7 +46,7 @@ val feedbackEmail = resolveSingleVar("FEEDBACK_EMAIL", "fossrevive@proton.me")
 val feedbackTelegramUrl = resolveSingleVar("FEEDBACK_TELEGRAM_URL", "https://t.me/share/url")
 val feedbackGithubUrl = resolveSingleVar(
     "FEEDBACK_GITHUB_URL",
-    "https://github.com/Saurabhkumargoel/madhu-qr/issues/new/choose"
+    "https://github.com/fossrevive/madhu-qr/issues/new/choose"
 )
 
 val requireReleaseSigning = System.getenv("REQUIRE_RELEASE_SIGNING")?.trim().equals("true", ignoreCase = true) ||
@@ -203,6 +204,7 @@ android {
     }
     buildFeatures {
         buildConfig = true
+        compose = true
     }
     packaging {
         resources {
@@ -211,6 +213,7 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
     dependenciesInfo {
         includeInApk = false
@@ -222,6 +225,16 @@ dependencies {
     implementation("dev.madhu.contract:contract-api")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.extended)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+
     implementation(libs.zxing.core)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)

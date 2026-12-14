@@ -96,6 +96,8 @@ class QrPayloadParserTest {
             "intent://scan/#Intent;scheme=zxing;package=com.example;end",
             "data:text/html,<script>alert(1)</script>",
             "content://media/external/images/media/1",
+            "vbscript:msgbox(1)",
+            "android-app://com.example.target/https/evil.example",
         )
         for (payload in unsafePayloads) {
             val parsed = QrPayloadParser.parse(payload)

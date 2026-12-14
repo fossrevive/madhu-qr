@@ -7,33 +7,147 @@ package com.madhumangal.qr
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
-import android.view.View
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import com.madhumangal.qr.ui.MadhuQrTheme
+import com.madhumangal.qr.ui.QrHomeScreen
+import com.madhumangal.qr.ui.QrUiState
 import dev.madhu.contract.ScreenQrContract
-import org.json.JSONArray
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import rikka.shizuku.Shizuku
 
 /**
- * Main screen & IPC entry point for Madhu QR.
+ * Main Material 3 Compose screen & IPC entry point for Madhu QR.
  * Handles ACTION_SCAN_SCREEN_QR, ACTION_SEND image shares, ContentProvider PNG pipes,
- * Quick Settings MediaProjection results, and optional Shizuku screencap fallback.
+ * Android Photo Picker / OpenDocument, Quick Settings MediaProjection, and Shizuku snap.
  */
 class QrScanActivity : ComponentActivity() {
 
-    private lateinit var statusText: TextView
-    private lateinit var flagSecureBanner: TextView
-    private lateinit var resultsContainer: LinearLayout
+    private lateinit var historyStore: QrScanHistoryStore
+    private val snackbarHostState = SnackbarHostState()
+    private var uiState by mutableStateOf(QrUiState())
+    private var pendingShizukuSnapAfterGrant = false
+
+    private val pickVisualMediaLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) decodeContentUriAsync(uri, sourceLabel = "Screenshot")
+    }
+
+    private val openDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) decodeContentUriAsync(uri, sourceLabel = "Image")
+    }
+
+    private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == ShizukuAvailabilityResolver.DEFAULT_PERMISSION_REQUEST_CODE) {
+            val granted = grantResult == PackageManager.PERMISSION_GRANTED
+            refreshShizukuState()
+            if (granted) {
+                val shouldSnap = pendingShizukuSnapAfterGrant
+                pendingShizukuSnapAfterGrant = false
+                if (shouldSnap) executeBackgroundShizukuSnap()
+                else showMessage("Shizuku permission granted. Ready to snap.")
+            } else {
+                pendingShizukuSnapAfterGrant = false
+                showMessage("Shizuku permission denied.")
+            }
+        }
+    }
+
+    private val shizukuBinderListener = Shizuku.OnBinderReceivedListener { refreshShizukuState() }
+    private val shizukuBinderDeadListener = Shizuku.OnBinderDeadListener { refreshShizukuState() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        buildUi()
+        historyStore = QrScanHistoryStore(this)
+        uiState = uiState.copy(
+            historyEntries = historyStore.getEntries(),
+            isHistoryPaused = historyStore.isPaused(),
+            shizukuState = ShizukuAvailabilityResolver.queryCurrentState(this),
+        )
+
+        setContent {
+            MadhuQrTheme {
+                QrHomeScreen(
+                    state = uiState,
+                    snackbarHostState = snackbarHostState,
+                    onPickScreenshot = ::launchScreenshotPicker,
+                    onScanScreen = ::launchScreenCaptureHandoff,
+                    onShizukuSnap = ::triggerShizukuSnap,
+                    onPinQsTile = ::requestPinQuickSettingsTile,
+                    onShizukuCardClick = ::handleShizukuCardClick,
+                    onCopyPayload = { text, label, toast -> QrActionDispatcher.copyPayload(this, text, label, toast) },
+                    onSharePayload = { text -> QrActionDispatcher.sharePayload(this, text) },
+                    onOpenPayload = { parsed -> QrActionDispatcher.openInApp(this, parsed) },
+                    onClearActiveResults = {
+                        uiState = uiState.copy(activeResults = emptyList(), isFlagSecureSuspected = false)
+                    },
+                    onToggleHistoryPaused = { paused ->
+                        historyStore.setPaused(paused)
+                        uiState = uiState.copy(isHistoryPaused = paused)
+                    },
+                    onSelectHistoryEntry = { entry ->
+                        uiState = uiState.copy(
+                            activeResults = listOf(ScreenQrContract.QrResult(payload = entry.payload, format = entry.format)),
+                            isFlagSecureSuspected = false,
+                            statusMessage = "Loaded from history (${entry.sourceLabel})",
+                        )
+                    },
+                    onDeleteHistoryEntry = { id ->
+                        uiState = uiState.copy(historyEntries = historyStore.deleteEntry(id))
+                    },
+                    onClearHistory = {
+                        uiState = uiState.copy(historyEntries = historyStore.clearAll())
+                        showMessage("Recent scan history cleared.")
+                    },
+                    onOpenSuggestions = { uiState = uiState.copy(showSuggestionsSheet = true) },
+                    onDismissSuggestions = { uiState = uiState.copy(showSuggestionsSheet = false) },
+                    onDismissTileGuide = { uiState = uiState.copy(showTileGuideDialog = false) },
+                )
+            }
+        }
         handleIncomingIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        runCatching { Shizuku.addRequestPermissionResultListener(shizukuPermissionListener) }
+        runCatching { Shizuku.addBinderReceivedListener(shizukuBinderListener) }
+        runCatching { Shizuku.addBinderDeadListener(shizukuBinderDeadListener) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshShizukuState()
+        uiState = uiState.copy(
+            historyEntries = historyStore.getEntries(),
+            isHistoryPaused = historyStore.isPaused(),
+        )
+    }
+
+    override fun onStop() {
+        runCatching { Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener) }
+        runCatching { Shizuku.removeBinderReceivedListener(shizukuBinderListener) }
+        runCatching { Shizuku.removeBinderDeadListener(shizukuBinderDeadListener) }
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -42,78 +156,101 @@ class QrScanActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
-    private fun buildUi() {
-        val root = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#07090E"))
+    private fun refreshShizukuState() {
+        uiState = uiState.copy(shizukuState = ShizukuAvailabilityResolver.queryCurrentState(this))
+    }
+
+    private fun launchScreenshotPicker() {
+        if (ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(this)) {
+            pickVisualMediaLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } else {
+            openDocumentLauncher.launch(arrayOf("image/*"))
         }
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(36, 48, 36, 48)
-        }
-        val header = TextView(this).apply {
-            text = "${getString(R.string.app_name)} v${BuildConfig.VERSION_NAME}"
-            textSize = 22f
-            setTextColor(Color.parseColor("#F8FAFC"))
-        }
-        val subheader = TextView(this).apply {
-            text = "Zero-permission screen QR decoder (ZXing 3.5.3 • No Camera/Storage/Internet)"
-            textSize = 13f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 6, 0, 20)
-        }
-        statusText = TextView(this).apply {
-            text = "Ready. Use Quick Settings Tile, Share Image, VoiceInteractionSession pipe, or Shizuku."
-            textSize = 13f
-            setTextColor(Color.parseColor("#38BDF8"))
-            setPadding(0, 0, 0, 16)
-        }
-        flagSecureBanner = TextView(this).apply {
-            text = getString(R.string.flag_secure_notice)
-            textSize = 13f
-            setTextColor(Color.parseColor("#FBBF24"))
-            setPadding(24, 18, 24, 18)
-            visibility = View.GONE
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#291D0B"))
-                cornerRadius = 18f
-                setStroke(2, Color.parseColor("#F59E0B"))
+    }
+
+    private fun launchScreenCaptureHandoff() {
+        moveTaskToBack(true)
+        startActivity(
+            Intent(this, QrMediaProjectionActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+    }
+
+    private fun triggerShizukuSnap() {
+        when (val state = ShizukuAvailabilityResolver.queryCurrentState(this)) {
+            ShizukuAvailabilityState.INSTALLED_ALIVE_GRANTED -> {
+                uiState = uiState.copy(shizukuState = state)
+                executeBackgroundShizukuSnap()
+            }
+            ShizukuAvailabilityState.INSTALLED_ALIVE_UNGRANTED -> {
+                pendingShizukuSnapAfterGrant = true
+                uiState = uiState.copy(shizukuState = state, statusMessage = "Requesting Shizuku permission...")
+                ShizukuAvailabilityResolver.requestPermissionIfNeeded(this)
+            }
+            ShizukuAvailabilityState.INSTALLED_STOPPED -> {
+                uiState = uiState.copy(shizukuState = state, statusMessage = ShizukuAvailabilityResolver.MSG_INSTALLED_STOPPED)
+                Toast.makeText(this, ShizukuAvailabilityResolver.MSG_INSTALLED_STOPPED, Toast.LENGTH_LONG).show()
+            }
+            ShizukuAvailabilityState.NOT_INSTALLED -> {
+                uiState = uiState.copy(shizukuState = state, statusMessage = ShizukuAvailabilityResolver.MSG_NOT_INSTALLED)
+                Toast.makeText(this, ShizukuAvailabilityResolver.MSG_NOT_INSTALLED, Toast.LENGTH_LONG).show()
             }
         }
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 16, 0, 20)
-        }
-        val captureTileBtn = Button(this).apply {
-            text = "Scan Screen"
-            setBackgroundColor(Color.parseColor("#38BDF8"))
-            setTextColor(Color.parseColor("#07090E"))
-            setOnClickListener {
-                startActivity(Intent(this@QrScanActivity, QrMediaProjectionActivity::class.java))
+    }
+
+    private fun handleShizukuCardClick() {
+        when (val state = ShizukuAvailabilityResolver.queryCurrentState(this)) {
+            ShizukuAvailabilityState.INSTALLED_ALIVE_GRANTED -> executeBackgroundShizukuSnap()
+            ShizukuAvailabilityState.INSTALLED_ALIVE_UNGRANTED -> {
+                pendingShizukuSnapAfterGrant = false
+                ShizukuAvailabilityResolver.requestPermissionIfNeeded(this)
+            }
+            else -> {
+                uiState = uiState.copy(shizukuState = state)
+                ShizukuAvailabilityResolver.requestPermissionIfNeeded(this)
             }
         }
-        val shizukuBtn = Button(this).apply {
-            text = "Shizuku Snap"
-            setBackgroundColor(Color.parseColor("#1E293B"))
-            setTextColor(Color.parseColor("#F8FAFC"))
-            setOnClickListener { runShizukuHook() }
-        }
-        actionRow.addView(captureTileBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        actionRow.addView(shizukuBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    }
 
-        resultsContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 8, 0, 24)
-        }
+    private fun executeBackgroundShizukuSnap() {
+        uiState = uiState.copy(
+            isDecoding = true,
+            isFlagSecureSuspected = false,
+            statusMessage = "Capturing underlying screen via Shizuku...",
+        )
+        Toast.makeText(this, "Capturing underlying screen...", Toast.LENGTH_SHORT).show()
+        moveTaskToBack(true)
 
-        column.addView(header)
-        column.addView(subheader)
-        column.addView(statusText)
-        column.addView(flagSecureBanner)
-        column.addView(actionRow)
-        column.addView(resultsContainer)
-        column.addView(SuggestionsBoxView.build(this))
-        root.addView(column)
-        setContentView(root)
+        lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                delay(SHIZUKU_BACKGROUND_DELAY_MS)
+                ShizukuScreencapHook.tryCaptureAndDecode()
+            }
+            applyOutcome(outcome, returnToCaller = false, sourceLabel = "Shizuku Snap")
+            runCatching {
+                startActivity(
+                    Intent(this@QrScanActivity, QrScanActivity::class.java).apply {
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        )
+                    }
+                )
+            }
+            if (outcome.results.isNotEmpty()) {
+                Toast.makeText(this@QrScanActivity, "Decoded ${outcome.results.size} QR code(s)", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun requestPinQuickSettingsTile() {
+        QrTilePinHelper.requestPinTile(
+            context = this,
+            onStatusMessage = ::showMessage,
+            onShowManualGuide = { uiState = uiState.copy(showTileGuideDialog = true) },
+        )
     }
 
     private fun handleIncomingIntent(incoming: Intent?) {
@@ -122,39 +259,75 @@ class QrScanActivity : ComponentActivity() {
         val preError = incoming.getIntExtra(ScreenQrContract.EXTRA_ERROR_CODE, ScreenQrContract.ERROR_NONE)
         val flagSecure = incoming.getBooleanExtra(QrProjectionService.EXTRA_FLAG_SECURE, false)
         val detail = incoming.getStringExtra(QrProjectionService.EXTRA_STATUS_DETAIL)
+        val captureSource = incoming.getStringExtra(QrProjectionService.EXTRA_CAPTURE_SOURCE) ?: "Screen Scan"
 
         if (flagSecure || preError == ScreenQrContract.ERROR_FLAG_SECURE) {
-            flagSecureBanner.visibility = View.VISIBLE
-            statusText.text = detail ?: getString(R.string.flag_secure_notice)
+            uiState = uiState.copy(
+                isDecoding = false,
+                isFlagSecureSuspected = true,
+                statusMessage = detail ?: getString(R.string.flag_secure_notice),
+            )
             return
         }
-        flagSecureBanner.visibility = View.GONE
 
         if (!preDecodedJson.isNullOrBlank()) {
-            statusText.text = detail ?: "Decoded QR payload(s)"
-            renderRawJsonResults(preDecodedJson)
+            val parsed = QrDecoderEngine.parseResultsJson(preDecodedJson)
+            recordResultsInHistory(parsed, captureSource)
+            uiState = uiState.copy(
+                isDecoding = false,
+                isFlagSecureSuspected = false,
+                activeResults = parsed,
+                historyEntries = historyStore.getEntries(),
+                statusMessage = detail ?: "Decoded ${parsed.size} QR symbol(s)",
+            )
             return
         }
 
         val streamUri = QrPipeReceiver.extractStreamUri(incoming)
         if (streamUri != null) {
-            val outcome = QrPipeReceiver.decodeFromContentUri(contentResolver, streamUri)
-            applyOutcome(outcome, returnToCaller = incoming.action == ScreenQrContract.ACTION_SCAN_SCREEN_QR)
+            val shouldReturn = incoming.action == ScreenQrContract.ACTION_SCAN_SCREEN_QR
+            decodeContentUriAsync(streamUri, sourceLabel = "Shared Image", returnToCaller = shouldReturn)
         } else if (incoming.action == ScreenQrContract.ACTION_SCAN_SCREEN_QR) {
-            statusText.text = "Awaiting screen frame pipe or tap Scan Screen."
+            uiState = uiState.copy(
+                isFlagSecureSuspected = false,
+                statusMessage = "Awaiting screen frame pipe or tap Scan Screen.",
+            )
+        } else if (preError != ScreenQrContract.ERROR_NONE && detail != null) {
+            uiState = uiState.copy(isDecoding = false, isFlagSecureSuspected = false, statusMessage = detail)
         }
     }
 
-    private fun runShizukuHook() {
-        ShizukuAvailabilityResolver.handleShizukuScreencapRequest(this) { outcome ->
-            applyOutcome(outcome, returnToCaller = false)
+    private fun decodeContentUriAsync(
+        uri: Uri,
+        sourceLabel: String,
+        returnToCaller: Boolean = false,
+    ) {
+        uiState = uiState.copy(
+            isDecoding = true,
+            isFlagSecureSuspected = false,
+            statusMessage = "Decoding $sourceLabel offline...",
+        )
+        lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                QrPipeReceiver.decodeFromContentUri(contentResolver, uri)
+            }
+            applyOutcome(outcome, returnToCaller = returnToCaller, sourceLabel = sourceLabel)
         }
     }
 
-    private fun applyOutcome(outcome: QrPipeOutcome, returnToCaller: Boolean) {
-        statusText.text = outcome.detail
-        flagSecureBanner.visibility = if (outcome.isFlagSecureSuspected) View.VISIBLE else View.GONE
-        renderDecodedResults(outcome.results)
+    private fun applyOutcome(
+        outcome: QrPipeOutcome,
+        returnToCaller: Boolean,
+        sourceLabel: String,
+    ) {
+        recordResultsInHistory(outcome.results, sourceLabel)
+        uiState = uiState.copy(
+            isDecoding = false,
+            isFlagSecureSuspected = outcome.isFlagSecureSuspected,
+            activeResults = outcome.results,
+            historyEntries = historyStore.getEntries(),
+            statusMessage = outcome.detail,
+        )
 
         if (returnToCaller) {
             val reply = Intent().apply {
@@ -167,84 +340,18 @@ class QrScanActivity : ComponentActivity() {
         }
     }
 
-    private fun renderDecodedResults(results: List<ScreenQrContract.QrResult>) {
-        resultsContainer.removeAllViews()
-        for (res in results) {
-            addResultCard(res.format, res.payload)
+    private fun recordResultsInHistory(results: List<ScreenQrContract.QrResult>, sourceLabel: String) {
+        if (results.isEmpty() || historyStore.isPaused()) return
+        for (res in results.asReversed()) {
+            historyStore.recordScan(res.format, res.payload, sourceLabel)
         }
     }
 
-    private fun renderRawJsonResults(rawJson: String) {
-        resultsContainer.removeAllViews()
-        val parsedArray = runCatching { JSONArray(rawJson) }.getOrNull()
-        if (parsedArray != null && parsedArray.length() > 0) {
-            for (i in 0 until parsedArray.length()) {
-                val obj = parsedArray.optJSONObject(i) ?: continue
-                val payload = obj.optString("payload").takeIf { it.isNotBlank() } ?: continue
-                val format = obj.optString("format").ifBlank { "QR_CODE" }
-                addResultCard(format, payload)
-            }
-            if (resultsContainer.childCount > 0) return
-        }
-        addResultCard("QR_CODE", rawJson)
+    private fun showMessage(message: String) {
+        lifecycleScope.launch { snackbarHostState.showSnackbar(message) }
     }
 
-    private fun addResultCard(format: String, rawPayload: String) {
-        val parsed = QrPayloadParser.parse(rawPayload)
-        val strokeColor = if (parsed.unsafeSchemeRejected) "#EF4444" else "#38BDF8"
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 20, 24, 20)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0F141C"))
-                cornerRadius = 18f
-                setStroke(2, Color.parseColor(strokeColor))
-            }
-        }
-        val titleView = TextView(this).apply {
-            text = "$format • ${parsed.displayTitle}"
-            textSize = 12f
-            setTextColor(Color.parseColor(if (parsed.unsafeSchemeRejected) "#FCA5A5" else "#38BDF8"))
-        }
-        val subtitleView = TextView(this).apply {
-            text = parsed.displaySubtitle
-            textSize = 14f
-            setTextColor(Color.parseColor("#F8FAFC"))
-            setPadding(0, 4, 0, 4)
-        }
-        val rawView = TextView(this).apply {
-            text = parsed.rawText
-            textSize = 12f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextIsSelectable(true)
-            setPadding(0, 0, 0, 12)
-        }
-        val buttonsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val copyBtn = Button(this).apply {
-            text = "Copy"
-            setOnClickListener { QrActionDispatcher.copyPayload(this@QrScanActivity, parsed.rawText) }
-        }
-        val shareBtn = Button(this).apply {
-            text = "Share"
-            setOnClickListener { QrActionDispatcher.sharePayload(this@QrScanActivity, parsed.rawText) }
-        }
-        buttonsRow.addView(copyBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        buttonsRow.addView(shareBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-
-        QrActionDispatcher.openActionLabel(parsed)?.let { openLabel ->
-            val openBtn = Button(this).apply {
-                text = openLabel
-                setOnClickListener { QrActionDispatcher.openInApp(this@QrScanActivity, parsed) }
-            }
-            buttonsRow.addView(openBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        }
-
-        card.addView(titleView)
-        card.addView(subtitleView)
-        card.addView(rawView)
-        card.addView(buttonsRow)
-        resultsContainer.addView(card)
+    companion object {
+        private const val SHIZUKU_BACKGROUND_DELAY_MS = 550L
     }
 }

@@ -4,7 +4,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Outer scan frame corners -->
     <path
-        android:fillColor="#38BDF8"
-        android:pathData="M28,28h20v20H28V28zM34,34v8h8v-8H34zM60,28h20v20H60V28zM66,34v8h8v-8H66zM28,60h20v20H28V60zM34,66v8h8v-8H34zM60,60h8v8h-8V60zM72,60h8v20h-8V60zM60,72h8v8h-8V72z" />
+        android:fillColor="#34D399"
+        android:pathData="M24,34v-8c0,-1.1 0.9,-2 2,-2h8v4h-6v6h-4zM74,24h8c1.1,0 2,0.9 2,2v8h-4v-6h-6v-4zM24,74h4v6h6v4h-8c-1.1,0 -2,-0.9 -2,-2v-8zM80,74h4v8c0,1.1 -0.9,2 -2,2h-8v-4h6v-6z" />
+    <!-- Top-left, top-right, bottom-left QR finders -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M33,33h17v17H33V33zM38,38v7h7v-7H38zM58,33h17v17H58V33zM63,38v7h7v-7H63zM33,58h17v17H33V58zM38,63v7h7v-7H38z" />
+    <!-- Data modules + emerald scan laser -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M58,58h7v7h-7zM68,58h7v7h-7zM58,68h7v7h-7zM68,68h7v7h-7z" />
+    <path
+        android:fillColor="#A7F3D0"
+        android:fillAlpha="0.9"
+        android:pathData="M29,52.5h50v3H29z" />
 </vector>

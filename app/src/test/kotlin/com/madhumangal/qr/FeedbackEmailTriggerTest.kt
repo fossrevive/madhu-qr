@@ -56,4 +56,12 @@ class FeedbackEmailTriggerTest {
     fun `screen qr contract binder cap constant matches 256 KB`() {
         assertEquals(262_144, ScreenQrContract.MAX_SAFE_BINDER_BYTES)
     }
+
+    @Test
+    fun `feedback github url points to fossrevive madhu-qr repository`() {
+        assertEquals(
+            "https://github.com/fossrevive/madhu-qr/issues/new/choose",
+            BuildConfig.FEEDBACK_GITHUB_URL,
+        )
+    }
 }
