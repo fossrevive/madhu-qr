@@ -15,8 +15,8 @@ import androidx.core.content.ContextCompat
 import dev.madhu.contract.ScreenQrContract
 
 /**
- * Translucent consent prompt for one-shot Quick Settings Tile MediaProjection capture.
- * Displays FLAG_SECURE notice via result when protected apps block frame pixels.
+ * Translucent consent prompt for one-shot Quick Settings Tile or background-handoff
+ * MediaProjection capture. Displays FLAG_SECURE notice via result when protected apps block pixels.
  */
 class QrMediaProjectionActivity : ComponentActivity() {
 
@@ -31,8 +31,13 @@ class QrMediaProjectionActivity : ComponentActivity() {
             ContextCompat.startForegroundService(this, serviceIntent)
         } else {
             val cancelIntent = Intent(this, QrScanActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
                 putExtra(ScreenQrContract.EXTRA_ERROR_CODE, ScreenQrContract.ERROR_CANCELLED)
+                putExtra(QrProjectionService.EXTRA_STATUS_DETAIL, "Screen capture cancelled.")
             }
             startActivity(cancelIntent)
         }

@@ -82,29 +82,44 @@ object QrPipeReceiver {
     }
 
     fun decodeBitmapWithFlagSecureCheck(bitmap: Bitmap): QrPipeOutcome {
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        if (QrDecoderEngine.isUniformBlankFrame(pixels)) {
-            return QrPipeOutcome(
-                results = emptyList(),
-                errorCode = ScreenQrContract.ERROR_FLAG_SECURE,
-                detail = "Captured frame is blank; target window likely enforces FLAG_SECURE.",
-                isFlagSecureSuspected = true,
-            )
-        }
-        val decoded = QrDecoderEngine.decodeArgbPixels(bitmap.width, bitmap.height, pixels)
-        return if (decoded.isEmpty()) {
-            QrPipeOutcome(
-                results = emptyList(),
-                errorCode = ScreenQrContract.ERROR_NO_QR_FOUND,
-                detail = "No QR or barcode found in frame.",
-            )
+        val readable = if (bitmap.config == Bitmap.Config.HARDWARE) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
         } else {
-            QrPipeOutcome(
-                results = decoded,
-                errorCode = ScreenQrContract.ERROR_NONE,
-                detail = "Decoded ${decoded.size} symbol(s).",
-            )
+            bitmap
+        } ?: return QrPipeOutcome(
+            results = emptyList(),
+            errorCode = ScreenQrContract.ERROR_UNSUPPORTED_IMAGE,
+            detail = "Unable to access frame pixels.",
+        )
+        return try {
+            val pixels = IntArray(readable.width * readable.height)
+            readable.getPixels(pixels, 0, readable.width, 0, 0, readable.width, readable.height)
+            if (QrDecoderEngine.isUniformBlankFrame(pixels)) {
+                return QrPipeOutcome(
+                    results = emptyList(),
+                    errorCode = ScreenQrContract.ERROR_FLAG_SECURE,
+                    detail = "Captured frame is blank; target window likely enforces FLAG_SECURE.",
+                    isFlagSecureSuspected = true,
+                )
+            }
+            val decoded = QrDecoderEngine.decodeArgbPixels(readable.width, readable.height, pixels)
+            if (decoded.isEmpty()) {
+                QrPipeOutcome(
+                    results = emptyList(),
+                    errorCode = ScreenQrContract.ERROR_NO_QR_FOUND,
+                    detail = "No QR or barcode found in frame.",
+                )
+            } else {
+                QrPipeOutcome(
+                    results = decoded,
+                    errorCode = ScreenQrContract.ERROR_NONE,
+                    detail = "Decoded ${decoded.size} symbol(s).",
+                )
+            }
+        } finally {
+            if (readable !== bitmap) {
+                readable.recycle()
+            }
         }
     }
 

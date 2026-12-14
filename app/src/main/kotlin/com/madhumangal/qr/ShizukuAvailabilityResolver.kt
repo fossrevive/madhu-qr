@@ -13,7 +13,7 @@ import rikka.shizuku.Shizuku
 
 /**
  * 4-state Shizuku availability model, queried strictly on-demand when the user
- * explicitly requests Shizuku screencap mode.
+ * explicitly requests Shizuku screencap mode or inspects Shizuku status in UI.
  */
 enum class ShizukuAvailabilityState {
     INSTALLED_ALIVE_GRANTED,
@@ -68,6 +68,29 @@ object ShizukuAvailabilityResolver {
         !isBinderAlive -> ShizukuAvailabilityState.INSTALLED_STOPPED
         !isPermissionGranted -> ShizukuAvailabilityState.INSTALLED_ALIVE_UNGRANTED
         else -> ShizukuAvailabilityState.INSTALLED_ALIVE_GRANTED
+    }
+
+    fun queryCurrentState(context: Context): ShizukuAvailabilityState {
+        val env = AndroidShizukuEnvironment(context)
+        val installed = env.isPackageInstalled()
+        val alive = if (installed) env.isBinderAlive() else false
+        val granted = if (alive) env.hasPermission() else false
+        return resolveState(installed, alive, granted)
+    }
+
+    fun requestPermissionIfNeeded(
+        context: Context,
+        requestCode: Int = DEFAULT_PERMISSION_REQUEST_CODE,
+    ): ShizukuAvailabilityState {
+        val env = AndroidShizukuEnvironment(context)
+        val state = queryCurrentState(context)
+        when (state) {
+            ShizukuAvailabilityState.INSTALLED_ALIVE_UNGRANTED -> env.requestPermission(requestCode)
+            ShizukuAvailabilityState.INSTALLED_STOPPED -> env.showToast(MSG_INSTALLED_STOPPED)
+            ShizukuAvailabilityState.NOT_INSTALLED -> env.showToast(MSG_NOT_INSTALLED)
+            ShizukuAvailabilityState.INSTALLED_ALIVE_GRANTED -> Unit
+        }
+        return state
     }
 
     fun resolveAndDispatch(
