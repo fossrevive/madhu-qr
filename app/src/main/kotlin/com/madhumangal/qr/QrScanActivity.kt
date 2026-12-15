@@ -23,6 +23,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.madhumangal.qr.ui.MadhuQrTheme
 import com.madhumangal.qr.ui.QrHomeScreen
+import com.madhumangal.qr.ui.QrThemeMode
+import com.madhumangal.qr.ui.QrThemePrefs
 import com.madhumangal.qr.ui.QrUiState
 import dev.madhu.contract.ScreenQrContract
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +44,7 @@ class QrScanActivity : ComponentActivity() {
     private val snackbarHostState = SnackbarHostState()
     private var uiState by mutableStateOf(QrUiState())
     private var pendingShizukuSnapAfterGrant = false
+    private var launchedFromExternalScan = false
 
     private val pickVisualMediaLauncher = registerForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -82,10 +85,11 @@ class QrScanActivity : ComponentActivity() {
             historyEntries = historyStore.getEntries(),
             isHistoryPaused = historyStore.isPaused(),
             shizukuState = ShizukuAvailabilityResolver.queryCurrentState(this),
+            themeMode = QrThemePrefs.load(this),
         )
 
         setContent {
-            MadhuQrTheme {
+            MadhuQrTheme(mode = uiState.themeMode) {
                 QrHomeScreen(
                     state = uiState,
                     snackbarHostState = snackbarHostState,
@@ -100,6 +104,7 @@ class QrScanActivity : ComponentActivity() {
                     onClearActiveResults = {
                         uiState = uiState.copy(activeResults = emptyList(), isFlagSecureSuspected = false)
                     },
+                    onReturnToCaller = { finish() },
                     onToggleHistoryPaused = { paused ->
                         historyStore.setPaused(paused)
                         uiState = uiState.copy(isHistoryPaused = paused)
@@ -118,6 +123,12 @@ class QrScanActivity : ComponentActivity() {
                         uiState = uiState.copy(historyEntries = historyStore.clearAll())
                         showMessage("Recent scan history cleared.")
                     },
+                    onOpenThemePicker = { uiState = uiState.copy(showThemeDialog = true) },
+                    onSelectTheme = { mode: QrThemeMode ->
+                        QrThemePrefs.save(this, mode)
+                        uiState = uiState.copy(themeMode = mode, showThemeDialog = false)
+                    },
+                    onDismissThemePicker = { uiState = uiState.copy(showThemeDialog = false) },
                     onOpenSuggestions = { uiState = uiState.copy(showSuggestionsSheet = true) },
                     onDismissSuggestions = { uiState = uiState.copy(showSuggestionsSheet = false) },
                     onDismissTileGuide = { uiState = uiState.copy(showTileGuideDialog = false) },
@@ -204,11 +215,16 @@ class QrScanActivity : ComponentActivity() {
             ShizukuAvailabilityState.INSTALLED_ALIVE_GRANTED -> executeBackgroundShizukuSnap()
             ShizukuAvailabilityState.INSTALLED_ALIVE_UNGRANTED -> {
                 pendingShizukuSnapAfterGrant = false
-                ShizukuAvailabilityResolver.requestPermissionIfNeeded(this)
-            }
-            else -> {
                 uiState = uiState.copy(shizukuState = state)
                 ShizukuAvailabilityResolver.requestPermissionIfNeeded(this)
+            }
+            ShizukuAvailabilityState.INSTALLED_STOPPED -> {
+                uiState = uiState.copy(shizukuState = state, statusMessage = ShizukuAvailabilityResolver.MSG_INSTALLED_STOPPED)
+                showMessage(ShizukuAvailabilityResolver.MSG_INSTALLED_STOPPED)
+            }
+            ShizukuAvailabilityState.NOT_INSTALLED -> {
+                uiState = uiState.copy(shizukuState = state, statusMessage = ShizukuAvailabilityResolver.MSG_NOT_INSTALLED)
+                showMessage(ShizukuAvailabilityResolver.MSG_NOT_INSTALLED)
             }
         }
     }
@@ -223,11 +239,19 @@ class QrScanActivity : ComponentActivity() {
         moveTaskToBack(true)
 
         lifecycleScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                delay(SHIZUKU_BACKGROUND_DELAY_MS)
-                ShizukuScreencapHook.tryCaptureAndDecode()
+            val outcome = try {
+                withContext(Dispatchers.IO) {
+                    delay(SHIZUKU_BACKGROUND_DELAY_MS)
+                    ShizukuScreencapHook.tryCaptureAndDecode()
+                }
+            } catch (err: Throwable) {
+                QrPipeOutcome(
+                    results = emptyList(),
+                    errorCode = ScreenQrContract.ERROR_PIPE_READ_FAILED,
+                    detail = err.message ?: "Shizuku capture interrupted.",
+                )
             }
-            applyOutcome(outcome, returnToCaller = false, sourceLabel = "Shizuku Snap")
+            applyOutcome(outcome, returnToCaller = launchedFromExternalScan, sourceLabel = "Shizuku Snap")
             runCatching {
                 startActivity(
                     Intent(this@QrScanActivity, QrScanActivity::class.java).apply {
@@ -255,6 +279,10 @@ class QrScanActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
+        if (incoming.action == ScreenQrContract.ACTION_SCAN_SCREEN_QR) {
+            launchedFromExternalScan = true
+            uiState = uiState.copy(canReturnToCaller = true)
+        }
         val preDecodedJson = incoming.getStringExtra(ScreenQrContract.EXTRA_QR_RESULTS)
         val preError = incoming.getIntExtra(ScreenQrContract.EXTRA_ERROR_CODE, ScreenQrContract.ERROR_NONE)
         val flagSecure = incoming.getBooleanExtra(QrProjectionService.EXTRA_FLAG_SECURE, false)

@@ -5,6 +5,7 @@
 
 package com.madhumangal.qr.ui
 
+import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +18,36 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+
+enum class QrThemeMode(val label: String) {
+    AUTO("Auto"),
+    LIGHT("Light"),
+    DARK("Dark"),
+    AMOLED("AMOLED"),
+    MATERIAL_YOU("Material You"),
+    ;
+
+    companion object {
+        fun fromKey(raw: String?): QrThemeMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MATERIAL_YOU
+    }
+}
+
+object QrThemePrefs {
+    private const val PREFS = "madhu_qr_theme_prefs"
+    private const val KEY_MODE = "theme_mode"
+
+    fun load(context: Context): QrThemeMode {
+        val raw = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_MODE, QrThemeMode.MATERIAL_YOU.name)
+        return QrThemeMode.fromKey(raw)
+    }
+
+    fun save(context: Context, mode: QrThemeMode) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_MODE, mode.name).apply()
+    }
+}
 
 data class QrSemanticColors(
     val warningContainer: Color,
@@ -34,6 +65,11 @@ private val DarkSemanticColors = QrSemanticColors(
     successAccent = Color(0xFF34D399),
     badgeContainer = Color(0xFF064E3B),
     onBadgeContainer = Color(0xFFA7F3D0),
+)
+
+private val AmoledSemanticColors = DarkSemanticColors.copy(
+    warningContainer = Color(0xFF1A1104),
+    badgeContainer = Color(0xFF042D22),
 )
 
 private val LightSemanticColors = QrSemanticColors(
@@ -75,6 +111,17 @@ private val EmeraldDarkScheme = darkColorScheme(
     onErrorContainer = Color(0xFFFECACA),
 )
 
+private val EmeraldAmoledScheme = EmeraldDarkScheme.copy(
+    background = Color(0xFF000000),
+    surface = Color(0xFF000000),
+    surfaceVariant = Color(0xFF0C0C0F),
+    surfaceContainerLow = Color(0xFF060608),
+    surfaceContainer = Color(0xFF0C0C10),
+    surfaceContainerHigh = Color(0xFF14141A),
+    outline = Color(0xFF26262F),
+    outlineVariant = Color(0xFF17171D),
+)
+
 private val EmeraldLightScheme = lightColorScheme(
     primary = Color(0xFF059669),
     onPrimary = Color(0xFFFFFFFF),
@@ -105,19 +152,29 @@ private val EmeraldLightScheme = lightColorScheme(
 
 @Composable
 fun MadhuQrTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    mode: QrThemeMode = QrThemeMode.MATERIAL_YOU,
+    systemDark: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    val effectiveDark = when (mode) {
+        QrThemeMode.LIGHT -> false
+        QrThemeMode.DARK, QrThemeMode.AMOLED -> true
+        QrThemeMode.AUTO, QrThemeMode.MATERIAL_YOU -> systemDark
+    }
     val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        mode == QrThemeMode.MATERIAL_YOU && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (effectiveDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> EmeraldDarkScheme
+        mode == QrThemeMode.AMOLED -> EmeraldAmoledScheme
+        effectiveDark -> EmeraldDarkScheme
         else -> EmeraldLightScheme
     }
-    val semantics = if (darkTheme) DarkSemanticColors else LightSemanticColors
+    val semantics = when {
+        mode == QrThemeMode.AMOLED -> AmoledSemanticColors
+        effectiveDark -> DarkSemanticColors
+        else -> LightSemanticColors
+    }
 
     CompositionLocalProvider(LocalQrSemanticColors provides semantics) {
         MaterialTheme(

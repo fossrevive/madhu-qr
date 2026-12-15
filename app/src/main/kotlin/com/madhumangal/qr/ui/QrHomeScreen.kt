@@ -8,6 +8,8 @@ package com.madhumangal.qr.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,8 +22,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Feedback
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,11 +56,14 @@ data class QrUiState(
     val activeResults: List<ScreenQrContract.QrResult> = emptyList(),
     val historyEntries: List<QrHistoryEntry> = emptyList(),
     val isHistoryPaused: Boolean = false,
+    val canReturnToCaller: Boolean = false,
+    val themeMode: QrThemeMode = QrThemeMode.MATERIAL_YOU,
+    val showThemeDialog: Boolean = false,
     val showTileGuideDialog: Boolean = false,
     val showSuggestionsSheet: Boolean = false,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun QrHomeScreen(
     state: QrUiState,
@@ -69,10 +77,14 @@ fun QrHomeScreen(
     onSharePayload: (String) -> Unit,
     onOpenPayload: (ParsedQrPayload) -> Unit,
     onClearActiveResults: () -> Unit,
+    onReturnToCaller: () -> Unit = {},
     onToggleHistoryPaused: (Boolean) -> Unit,
     onSelectHistoryEntry: (QrHistoryEntry) -> Unit,
     onDeleteHistoryEntry: (String) -> Unit,
     onClearHistory: () -> Unit,
+    onOpenThemePicker: () -> Unit = {},
+    onSelectTheme: (QrThemeMode) -> Unit = {},
+    onDismissThemePicker: () -> Unit = {},
     onOpenSuggestions: () -> Unit,
     onDismissSuggestions: () -> Unit,
     onDismissTileGuide: () -> Unit,
@@ -99,7 +111,7 @@ fun QrHomeScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "v${BuildConfig.VERSION_NAME} • Offline ZXing",
+                                text = "v${BuildConfig.VERSION_NAME} • ${state.themeMode.label}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -107,6 +119,12 @@ fun QrHomeScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenThemePicker) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = "Theme",
+                        )
+                    }
                     IconButton(onClick = onOpenSuggestions) {
                         Icon(
                             imageVector = Icons.Rounded.Feedback,
@@ -163,6 +181,11 @@ fun QrHomeScreen(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
                         )
+                        if (state.canReturnToCaller) {
+                            TextButton(onClick = onReturnToCaller) {
+                                Text("Done")
+                            }
+                        }
                         TextButton(onClick = onClearActiveResults) {
                             Text("Dismiss")
                         }
@@ -192,6 +215,32 @@ fun QrHomeScreen(
                 )
             }
         }
+    }
+
+    if (state.showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = onDismissThemePicker,
+            title = { Text("Appearance Theme") },
+            text = {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    QrThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = state.themeMode == mode,
+                            onClick = { onSelectTheme(mode) },
+                            label = { Text(mode.label) },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissThemePicker) {
+                    Text("Close")
+                }
+            },
+        )
     }
 
     if (state.showSuggestionsSheet) {

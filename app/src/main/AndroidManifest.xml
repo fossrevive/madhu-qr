@@ -13,7 +13,16 @@
         </intent>
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="io.github.fossrevive.assistant" />
+        <package android:name="io.github.fossrevive.assistant.beta" />
+        <package android:name="io.github.fossrevive.assistant.dev" />
         <package android:name="io.github.fossrevive.madhumangal" />
+        <package android:name="io.github.fossrevive.madhumangal.beta" />
+        <package android:name="io.github.fossrevive.madhumangal.dev" />
+        <package android:name="io.github.fossrevive.toggles" />
+        <package android:name="io.github.fossrevive.toggles.beta" />
+        <package android:name="io.github.fossrevive.toggles.dev" />
+        <package android:name="io.github.fossrevive.stt" />
+        <package android:name="io.github.fossrevive.dbviewer" />
         <package android:name="com.madhumangal.assistant" />
         <package android:name="com.madhumangal" />
     </queries>
