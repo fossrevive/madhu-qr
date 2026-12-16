@@ -71,7 +71,11 @@ class ManifestGuardTest {
     @Test
     fun `QrScanActivity launches cleanly under Robolectric`() {
         val controller = Robolectric.buildActivity(QrScanActivity::class.java).setup()
-        val activity = controller.get()
-        assertFalse(activity.isFinishing)
+        try {
+            val activity = controller.get()
+            assertFalse(activity.isFinishing)
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 }

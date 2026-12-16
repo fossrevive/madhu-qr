@@ -30,7 +30,7 @@ class QrTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val intent = QrScreenCaptureIntents.buildTileProjectionIntent(this)
-        if (intent.resolveActivity(packageManager) == null) {
+        if (!QrScreenCaptureIntents.canResolveActivity(this, intent)) {
             Toast.makeText(this, "Screen QR capture launcher is unavailable.", Toast.LENGTH_SHORT).show()
             return
         }

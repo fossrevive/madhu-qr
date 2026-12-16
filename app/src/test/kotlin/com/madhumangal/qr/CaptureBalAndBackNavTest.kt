@@ -5,6 +5,7 @@
 
 package com.madhumangal.qr
 
+import android.content.ComponentName
 import android.content.Intent
 import com.madhumangal.qr.ui.QrUiState
 import dev.madhu.contract.ScreenQrContract
@@ -59,12 +60,27 @@ class CaptureBalAndBackNavTest {
     @Test(timeout = 30_000)
     fun `QrMediaProjectionActivity exits gracefully without crash when MediaProjection consent is unresolved`() {
         val controller = Robolectric.buildActivity(QrMediaProjectionActivity::class.java).setup()
-        val activity = controller.get()
-        assertTrue(activity.isFinishing)
-        val pending = QrCaptureResultBus.consumePending()
-        assertNotNull(pending)
-        assertEquals(ScreenQrContract.ERROR_PIPE_READ_FAILED, pending?.outcome?.errorCode)
-        assertTrue(ShadowToast.getTextOfLatestToast()?.contains("unavailable", ignoreCase = true) == true)
+        try {
+            val activity = controller.get()
+            assertTrue(activity.isFinishing)
+            val pending = QrCaptureResultBus.consumePending()
+            assertNotNull(pending)
+            assertEquals(ScreenQrContract.ERROR_PIPE_READ_FAILED, pending?.outcome?.errorCode)
+            assertTrue(ShadowToast.getTextOfLatestToast()?.contains("unavailable", ignoreCase = true) == true)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun `canResolveActivity checks PackageManager even for explicit component intents`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        assertTrue(QrScreenCaptureIntents.canResolveActivity(ctx, QrScreenCaptureIntents.buildTileProjectionIntent(ctx)))
+        val missingExplicit = Intent().setComponent(
+            ComponentName("com.android.systemui", "com.android.systemui.media.MediaProjectionPermissionActivity")
+        )
+        assertFalse(QrScreenCaptureIntents.canResolveActivity(ctx, missingExplicit))
+        assertNull(QrScreenCaptureIntents.buildMediaProjectionConsentIntent(ctx))
     }
 
     @Test
@@ -166,16 +182,20 @@ class CaptureBalAndBackNavTest {
     @Test(timeout = 30_000)
     fun `QrScanActivity root back press shows toast first and exits on second back`() {
         val controller = Robolectric.buildActivity(QrScanActivity::class.java).setup()
-        val activity = controller.get()
-        Shadows.shadowOf(activity.mainLooper).idle()
+        try {
+            val activity = controller.get()
+            Shadows.shadowOf(activity.mainLooper).idle()
 
-        activity.onBackPressedDispatcher.onBackPressed()
-        Shadows.shadowOf(activity.mainLooper).idle()
-        assertFalse(activity.isFinishing)
-        assertEquals("Press back again to exit", ShadowToast.getTextOfLatestToast())
+            activity.onBackPressedDispatcher.onBackPressed()
+            Shadows.shadowOf(activity.mainLooper).idle()
+            assertFalse(activity.isFinishing)
+            assertEquals("Press back again to exit", ShadowToast.getTextOfLatestToast())
 
-        activity.onBackPressedDispatcher.onBackPressed()
-        Shadows.shadowOf(activity.mainLooper).idle()
-        assertTrue(activity.isFinishing)
+            activity.onBackPressedDispatcher.onBackPressed()
+            Shadows.shadowOf(activity.mainLooper).idle()
+            assertTrue(activity.isFinishing)
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 }

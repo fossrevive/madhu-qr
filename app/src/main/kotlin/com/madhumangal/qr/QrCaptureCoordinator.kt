@@ -10,7 +10,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import dev.madhu.contract.ScreenQrContract
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,10 +99,22 @@ object QrScreenCaptureIntents {
     private const val RESULT_NOTIF_ID = 702
     private const val RESULT_PENDING_REQUEST_CODE = 7020
 
+    fun canResolveActivity(context: Context, intent: Intent): Boolean {
+        val pm = context.packageManager
+        val flags = if (intent.component != null) 0 else PackageManager.MATCH_DEFAULT_ONLY
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(flags.toLong())) != null
+        } else {
+            @Suppress("DEPRECATION")
+            pm.resolveActivity(intent, flags) != null
+        }
+    }
+
     fun buildMediaProjectionConsentIntent(context: Context): Intent? {
         val manager = context.getSystemService(MediaProjectionManager::class.java) ?: return null
         val intent = runCatching { manager.createScreenCaptureIntent() }.getOrNull() ?: return null
-        return intent.takeIf { it.resolveActivity(context.packageManager) != null }
+        // Intent.resolveActivity() short-circuits when component != null; query PackageManager directly.
+        return intent.takeIf { canResolveActivity(context, it) }
     }
 
     fun buildTileProjectionIntent(context: Context): Intent =

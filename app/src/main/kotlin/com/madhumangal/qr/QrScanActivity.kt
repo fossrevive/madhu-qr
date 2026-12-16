@@ -168,7 +168,7 @@ class QrScanActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 QrCaptureResultBus.pendingOutcome.collect { pending ->
-                    if (pending != null) consumePendingCaptureOutcome()
+                    if (pending != null && !isFinishing && !isDestroyed) consumePendingCaptureOutcome()
                 }
             }
         }
@@ -189,7 +189,7 @@ class QrScanActivity : ComponentActivity() {
             historyEntries = historyStore.getEntries(),
             isHistoryPaused = historyStore.isPaused(),
         )
-        consumePendingCaptureOutcome()
+        if (!isFinishing && !isDestroyed) consumePendingCaptureOutcome()
     }
 
     override fun onPause() {
