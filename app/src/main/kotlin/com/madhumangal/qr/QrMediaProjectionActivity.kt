@@ -7,18 +7,20 @@ package com.madhumangal.qr
 
 import android.app.Activity
 import android.content.Intent
-import android.media.projection.MediaProjectionManager
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import dev.madhu.contract.ScreenQrContract
 
 /**
- * Translucent consent prompt for one-shot Quick Settings Tile or background-handoff
- * MediaProjection capture. Displays FLAG_SECURE notice via result when protected apps block pixels.
+ * Translucent consent prompt for one-shot Quick Settings Tile MediaProjection capture.
+ * Completes foreground consent before handing off to QrProjectionService without BAL_BLOCK.
  */
 class QrMediaProjectionActivity : ComponentActivity() {
+
+    private var consentLaunched = false
 
     private val projectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -28,29 +30,70 @@ class QrMediaProjectionActivity : ComponentActivity() {
                 putExtra(QrProjectionService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(QrProjectionService.EXTRA_DATA_INTENT, result.data)
             }
-            ContextCompat.startForegroundService(this, serviceIntent)
-        } else {
-            val cancelIntent = Intent(this, QrScanActivity::class.java).apply {
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+            val started = runCatching {
+                ContextCompat.startForegroundService(this, serviceIntent)
+            }.isSuccess
+            if (!started) {
+                val failOutcome = QrPipeOutcome(
+                    results = emptyList(),
+                    errorCode = ScreenQrContract.ERROR_PIPE_READ_FAILED,
+                    detail = "Unable to start screen capture service.",
                 )
-                putExtra(ScreenQrContract.EXTRA_ERROR_CODE, ScreenQrContract.ERROR_CANCELLED)
-                putExtra(QrProjectionService.EXTRA_STATUS_DETAIL, "Screen capture cancelled.")
+                QrCaptureResultBus.publishOutcome(this, failOutcome, "Screen Scan")
+                Toast.makeText(this, failOutcome.detail, Toast.LENGTH_SHORT).show()
             }
-            startActivity(cancelIntent)
+        } else {
+            val cancelOutcome = QrPipeOutcome(
+                results = emptyList(),
+                errorCode = ScreenQrContract.ERROR_CANCELLED,
+                detail = "Screen capture cancelled.",
+            )
+            QrCaptureResultBus.publishOutcome(this, cancelOutcome, "Screen Scan")
+            Toast.makeText(this, cancelOutcome.detail, Toast.LENGTH_SHORT).show()
         }
         finish()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val manager = getSystemService(MediaProjectionManager::class.java)
-        if (manager == null) {
+        consentLaunched = savedInstanceState?.getBoolean(KEY_CONSENT_LAUNCHED, false) ?: false
+        if (consentLaunched) return
+
+        val captureIntent = QrScreenCaptureIntents.buildMediaProjectionConsentIntent(this)
+        if (captureIntent == null) {
+            val unavailableOutcome = QrPipeOutcome(
+                results = emptyList(),
+                errorCode = ScreenQrContract.ERROR_PIPE_READ_FAILED,
+                detail = "Screen capture consent dialog is unavailable on this device.",
+            )
+            QrCaptureResultBus.publishOutcome(this, unavailableOutcome, "Screen Scan")
+            Toast.makeText(this, unavailableOutcome.detail, Toast.LENGTH_SHORT).show()
             finish()
             return
         }
-        projectionLauncher.launch(manager.createScreenCaptureIntent())
+
+        val launched = runCatching {
+            consentLaunched = true
+            projectionLauncher.launch(captureIntent)
+        }.isSuccess
+        if (!launched) {
+            val launchError = QrPipeOutcome(
+                results = emptyList(),
+                errorCode = ScreenQrContract.ERROR_PIPE_READ_FAILED,
+                detail = "Failed to launch screen capture consent prompt.",
+            )
+            QrCaptureResultBus.publishOutcome(this, launchError, "Screen Scan")
+            Toast.makeText(this, launchError.detail, Toast.LENGTH_SHORT).show()
+            finish()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_CONSENT_LAUNCHED, consentLaunched)
+    }
+
+    companion object {
+        private const val KEY_CONSENT_LAUNCHED = "consent_launched"
     }
 }

@@ -23,7 +23,9 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import dev.madhu.contract.ScreenQrContract
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -75,7 +77,7 @@ class QrProjectionService : Service() {
         }
 
         val manager = getSystemService(MediaProjectionManager::class.java)
-        val projection = manager?.getMediaProjection(resultCode, data)
+        val projection = runCatching { manager?.getMediaProjection(resultCode, data) }.getOrNull()
         if (projection == null) {
             publishResultAndStop(
                 QrPipeOutcome(emptyList(), ScreenQrContract.ERROR_PIPE_READ_FAILED, "MediaProjection unavailable.")
@@ -103,7 +105,15 @@ class QrProjectionService : Service() {
         }
         projectionCallback = callback
         // Android 14+ requires registering a MediaProjection.Callback before creating a VirtualDisplay.
-        projection.registerCallback(callback, mainHandler)
+        val registered = runCatching {
+            projection.registerCallback(callback, mainHandler)
+        }.isSuccess
+        if (!registered) {
+            publishResultAndStop(
+                QrPipeOutcome(emptyList(), ScreenQrContract.ERROR_PIPE_READ_FAILED, "Unable to register screen capture callback.")
+            )
+            return START_NOT_STICKY
+        }
 
         // Allow consent dialog and translucent activity to dismiss before grabbing the frame.
         mainHandler.postDelayed({
@@ -214,16 +224,31 @@ class QrProjectionService : Service() {
             }
         }, bgHandler)
 
-        virtualDisplay = projection.createVirtualDisplay(
-            "MadhuQrCapture",
-            geometry.width,
-            geometry.height,
-            geometry.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface,
-            null,
-            bgHandler,
-        )
+        val createdDisplay = runCatching {
+            projection.createVirtualDisplay(
+                "MadhuQrCapture",
+                geometry.width,
+                geometry.height,
+                geometry.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                bgHandler,
+            )
+        }.getOrNull()
+        if (createdDisplay == null) {
+            if (handled.compareAndSet(false, true)) {
+                publishResultAndStop(
+                    QrPipeOutcome(
+                        results = emptyList(),
+                        errorCode = ScreenQrContract.ERROR_PIPE_READ_FAILED,
+                        detail = "Screen capture virtual display denied or expired.",
+                    )
+                )
+            }
+            return
+        }
+        virtualDisplay = createdDisplay
 
         val timeout = Runnable {
             if (handled.compareAndSet(false, true)) {
@@ -243,17 +268,15 @@ class QrProjectionService : Service() {
 
     private fun publishResultAndStop(outcome: QrPipeOutcome) {
         releaseCapture()
-        val intent = Intent(this, QrScanActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra(ScreenQrContract.EXTRA_ERROR_CODE, outcome.errorCode)
-            putExtra(EXTRA_STATUS_DETAIL, outcome.detail)
-            putExtra(EXTRA_FLAG_SECURE, outcome.isFlagSecureSuspected)
-            putExtra(EXTRA_CAPTURE_SOURCE, "Screen Scan")
-            if (outcome.results.isNotEmpty()) {
-                putExtra(ScreenQrContract.EXTRA_QR_RESULTS, QrDecoderEngine.serializeResultsJson(outcome.results))
+        QrCaptureResultBus.publishOutcome(this, outcome, sourceLabel = "Screen Scan")
+        if (!QrCaptureResultBus.isScanActivityForeground) {
+            QrScreenCaptureIntents.postResultNotification(this, outcome, sourceLabel = "Screen Scan")
+            val toastText = QrScreenCaptureIntents.buildOutcomeSummaryText(outcome)
+            mainHandler.post {
+                Toast.makeText(applicationContext, toastText, Toast.LENGTH_LONG).show()
             }
         }
-        startActivity(intent)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
