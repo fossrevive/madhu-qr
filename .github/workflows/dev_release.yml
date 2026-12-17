@@ -100,11 +100,7 @@ jobs:
             TARGET_TAG="dev-$(date -u +%Y%m%d-%H%M)"
           fi
           DEV_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
-          if [[ "$TARGET_TAG" == v* ]]; then
-            DEV_VERSION_NAME="${TARGET_TAG#v}"
-          else
-            DEV_VERSION_NAME="0.1.0-${TARGET_TAG}"
-          fi
+          DEV_VERSION_NAME="${TARGET_TAG#v}"
           echo "TARGET_TAG=$TARGET_TAG" >> "$GITHUB_ENV"
           echo "DEV_VERSION_CODE=$DEV_VERSION_CODE" >> "$GITHUB_ENV"
           echo "DEV_VERSION_NAME=$DEV_VERSION_NAME" >> "$GITHUB_ENV"
@@ -112,7 +108,7 @@ jobs:
 
       - name: Build Dev Release APK
         shell: bash
-        run: ./gradlew assembleDevRelease -PREQUIRE_DEV_SIGNING=true -PDEV_VERSION_CODE="$DEV_VERSION_CODE" -PDEV_VERSION_NAME="$DEV_VERSION_NAME" --no-daemon
+        run: ./gradlew assembleDevRelease -PREQUIRE_DEV_SIGNING=true -PdevVersionCode="$DEV_VERSION_CODE" -PdevVersionName="$DEV_VERSION_NAME" --no-daemon
 
       - name: Verify APK signature and prepare release assets
         shell: bash
@@ -146,6 +142,10 @@ jobs:
             echo "Verified APK badging: versionCode=${ACTUAL_VERSION_CODE:-none} versionName=${ACTUAL_VERSION_NAME:-none}"
             if [ "$ACTUAL_VERSION_CODE" != "$DEV_VERSION_CODE" ]; then
               echo "::error::$APK versionCode mismatch: expected=$DEV_VERSION_CODE actual=${ACTUAL_VERSION_CODE:-none}"
+              exit 1
+            fi
+            if [ "$ACTUAL_VERSION_NAME" != "$DEV_VERSION_NAME" ]; then
+              echo "::error::$APK versionName mismatch: expected=$DEV_VERSION_NAME actual=${ACTUAL_VERSION_NAME:-none}"
               exit 1
             fi
           else
