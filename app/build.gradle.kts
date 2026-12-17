@@ -187,6 +187,18 @@ android {
         create("dev") {
             dimension = "channel"
             applicationIdSuffix = ".dev"
+            val devVersionCode = (project.findProperty("DEV_VERSION_CODE")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: System.getenv("DEV_VERSION_CODE")?.trim()?.takeIf { it.isNotEmpty() })
+                ?.toIntOrNull()
+                ?.takeIf { it > 0 }
+            if (devVersionCode != null) {
+                versionCode = devVersionCode
+            }
+            val devVersionName = (project.findProperty("DEV_VERSION_NAME")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: System.getenv("DEV_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() })
+            if (devVersionName != null) {
+                versionName = devVersionName
+            }
             buildConfigField("boolean", "IS_DEV_FLAVOR", "true")
             resValue("string", "app_name", "Madhu QR Dev")
             if (hasDevSigning) {
