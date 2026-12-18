@@ -79,13 +79,15 @@ fun QrThemePickerDialog(
                                 index = index,
                                 count = primaryModes.size,
                             ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            ),
                             colors = SegmentedButtonDefaults.colors(
                                 activeContainerColor = MaterialTheme.colorScheme.primary,
                                 activeContentColor = MaterialTheme.colorScheme.onPrimary,
-                                activeBorderColor = MaterialTheme.colorScheme.primary,
                                 inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 inactiveContentColor = MaterialTheme.colorScheme.onSurface,
-                                inactiveBorderColor = MaterialTheme.colorScheme.outline,
                             ),
                             icon = {
                                 Icon(

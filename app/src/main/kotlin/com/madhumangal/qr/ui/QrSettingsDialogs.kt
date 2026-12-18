@@ -5,6 +5,7 @@
 
 package com.madhumangal.qr.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -94,13 +95,15 @@ fun CountdownSettingsDialog(
                                 index = index,
                                 count = QrCountdownPreset.entries.size,
                             ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            ),
                             colors = SegmentedButtonDefaults.colors(
                                 activeContainerColor = MaterialTheme.colorScheme.primary,
                                 activeContentColor = MaterialTheme.colorScheme.onPrimary,
-                                activeBorderColor = MaterialTheme.colorScheme.primary,
                                 inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 inactiveContentColor = MaterialTheme.colorScheme.onSurface,
-                                inactiveBorderColor = MaterialTheme.colorScheme.outline,
                             ),
                             label = {
                                 Text(
@@ -216,23 +219,16 @@ fun ShizukuSettingsDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    FilterChip(
+                    PackageFilterChip(
+                        label = "Auto",
                         selected = snapshot.selectedPackage == null,
                         onClick = { onSelectPackage(null) },
-                        leadingIcon = if (snapshot.selectedPackage == null) {
-                            { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }
-                        } else null,
-                        label = { Text("Auto") },
                     )
                     snapshot.detectedPackages.forEach { pkg ->
-                        val selected = snapshot.selectedPackage == pkg
-                        FilterChip(
-                            selected = selected,
+                        PackageFilterChip(
+                            label = pkg,
+                            selected = snapshot.selectedPackage == pkg,
                             onClick = { onSelectPackage(pkg) },
-                            leadingIcon = if (selected) {
-                                { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }
-                            } else null,
-                            label = { Text(pkg, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )
                     }
                 }
@@ -302,5 +298,24 @@ fun ShizukuSettingsDialog(
                 TextButton(onClick = onDismiss) { Text("Close") }
             }
         },
+    )
+}
+
+@Composable
+private fun PackageFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val leading: (@Composable () -> Unit)? = if (selected) {
+        { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }
+    } else {
+        null
+    }
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        leadingIcon = leading,
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     )
 }
