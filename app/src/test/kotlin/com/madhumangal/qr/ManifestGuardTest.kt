@@ -6,7 +6,9 @@
 package com.madhumangal.qr
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import dev.madhu.contract.ScreenQrContract
 import java.io.File
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -77,5 +79,24 @@ class ManifestGuardTest {
         } finally {
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test
+    fun `QrScanActivity resolves ACTION_SCAN_SCREEN_QR both with and without image MIME type`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val bareIntent = Intent(ScreenQrContract.ACTION_SCAN_SCREEN_QR).setPackage(ctx.packageName)
+        assertTrue(
+            "Bare ACTION_SCAN_SCREEN_QR must resolve to QrScanActivity",
+            QrScreenCaptureIntents.canResolveActivity(ctx, bareIntent),
+        )
+
+        val typedPipeIntent = Intent(ScreenQrContract.ACTION_SCAN_SCREEN_QR).apply {
+            setPackage(ctx.packageName)
+            type = ScreenQrContract.MIME_TYPE_PNG
+        }
+        assertTrue(
+            "ACTION_SCAN_SCREEN_QR with image/png MIME type must resolve to QrScanActivity",
+            QrScreenCaptureIntents.canResolveActivity(ctx, typedPipeIntent),
+        )
     }
 }

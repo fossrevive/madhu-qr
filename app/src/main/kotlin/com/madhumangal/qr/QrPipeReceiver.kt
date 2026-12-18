@@ -39,12 +39,18 @@ object QrPipeReceiver {
         if (pipeExtra != null) {
             return Uri.parse(pipeExtra)
         }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val streamExtra = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
         } else {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra(Intent.EXTRA_STREAM)
         }
+        if (streamExtra != null) return streamExtra
+
+        val clipUri = intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        if (clipUri?.scheme == ContentResolver.SCHEME_CONTENT) return clipUri
+
+        return intent.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
     }
 
     fun decodeFromContentUri(resolver: ContentResolver, uri: Uri): QrPipeOutcome {

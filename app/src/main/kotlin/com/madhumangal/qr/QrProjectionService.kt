@@ -5,6 +5,7 @@
 
 package com.madhumangal.qr
 
+import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -30,6 +31,7 @@ import dev.madhu.contract.ScreenQrContract
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Foreground MediaProjection service capturing a single screen frame and releasing
@@ -46,6 +48,8 @@ class QrProjectionService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val decodeExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val handled = AtomicBoolean(false)
+    private val decodingInFlight = AtomicBoolean(false)
+    private val blankFramesSeen = AtomicInteger(0)
 
     private var readerThread: HandlerThread? = null
     private var readerHandler: Handler? = null
@@ -53,15 +57,30 @@ class QrProjectionService : Service() {
     private var projectionCallback: MediaProjection.Callback? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var settleRunnable: Runnable? = null
     private var timeoutRunnable: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startProjectionForeground()
+        if (!startProjectionForeground()) {
+            publishResultAndStop(
+                QrPipeOutcome(
+                    results = emptyList(),
+                    errorCode = ScreenQrContract.ERROR_PIPE_READ_FAILED,
+                    detail = "Unable to start screen capture foreground service.",
+                )
+            )
+            return START_NOT_STICKY
+        }
+        releaseCapture()
         handled.set(false)
+        decodingInFlight.set(false)
+        blankFramesSeen.set(0)
 
-        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
+        // Note: Activity.RESULT_OK is -1, so default MUST be RESULT_CANCELED (0).
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+            ?: Activity.RESULT_CANCELED
         val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent?.getParcelableExtra(EXTRA_DATA_INTENT, Intent::class.java)
         } else {
@@ -69,15 +88,16 @@ class QrProjectionService : Service() {
             intent?.getParcelableExtra(EXTRA_DATA_INTENT)
         }
 
-        if (data == null || resultCode == -1) {
+        if (!hasValidProjectionGrant(resultCode, data)) {
             publishResultAndStop(
                 QrPipeOutcome(emptyList(), ScreenQrContract.ERROR_CANCELLED, "MediaProjection cancelled.")
             )
             return START_NOT_STICKY
         }
+        val consentData = data!!
 
         val manager = getSystemService(MediaProjectionManager::class.java)
-        val projection = runCatching { manager?.getMediaProjection(resultCode, data) }.getOrNull()
+        val projection = runCatching { manager?.getMediaProjection(resultCode, consentData) }.getOrNull()
         if (projection == null) {
             publishResultAndStop(
                 QrPipeOutcome(emptyList(), ScreenQrContract.ERROR_PIPE_READ_FAILED, "MediaProjection unavailable.")
@@ -116,35 +136,42 @@ class QrProjectionService : Service() {
         }
 
         // Allow consent dialog and translucent activity to dismiss before grabbing the frame.
-        mainHandler.postDelayed({
+        val settle = Runnable {
             if (!handled.get() && mediaProjection === projection) {
                 captureSingleFrame(projection)
             }
-        }, CAPTURE_SETTLE_DELAY_MS)
+        }
+        settleRunnable = settle
+        mainHandler.postDelayed(settle, CAPTURE_SETTLE_DELAY_MS)
         return START_NOT_STICKY
     }
 
-    private fun startProjectionForeground() {
+    private fun startProjectionForeground(): Boolean {
         val channelId = "madhu_qr_projection"
         val nm = getSystemService(NotificationManager::class.java)
-        nm?.createNotificationChannel(
-            NotificationChannel(
-                channelId,
-                getString(R.string.notification_channel_name),
-                NotificationManager.IMPORTANCE_LOW,
+        runCatching {
+            nm?.createNotificationChannel(
+                NotificationChannel(
+                    channelId,
+                    getString(R.string.notification_channel_name),
+                    NotificationManager.IMPORTANCE_LOW,
+                )
             )
-        )
+        }
         val notification = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_qr_tile)
             .setContentTitle(getString(R.string.app_name))
             .setContentText("Scanning current screen for QR codes")
             .setOngoing(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        } else {
-            startForeground(NOTIF_ID, notification)
-        }
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+        }.isSuccess
     }
 
     private fun resolveCaptureGeometry(): CaptureGeometry {
@@ -175,26 +202,32 @@ class QrProjectionService : Service() {
 
         reader.setOnImageAvailableListener({ r ->
             val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-            if (!handled.compareAndSet(false, true)) {
+            if (handled.get() || !decodingInFlight.compareAndSet(false, true)) {
                 image.close()
                 return@setOnImageAvailableListener
             }
-            timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
 
             val croppedBitmap = try {
                 val plane = image.planes[0]
                 val rowStride = plane.rowStride
                 val pixelStride = plane.pixelStride
-                val rowPadding = rowStride - pixelStride * geometry.width
-                val padded = Bitmap.createBitmap(
-                    geometry.width + rowPadding / pixelStride,
-                    geometry.height,
-                    Bitmap.Config.ARGB_8888,
-                )
-                padded.copyPixelsFromBuffer(plane.buffer)
-                val cropped = Bitmap.createBitmap(padded, 0, 0, geometry.width, geometry.height)
-                padded.recycle()
-                cropped
+                val rowPadding = if (pixelStride > 0) rowStride - pixelStride * geometry.width else 0
+                val extraWidth = if (pixelStride > 0 && rowPadding > 0) rowPadding / pixelStride else 0
+                if (extraWidth == 0) {
+                    Bitmap.createBitmap(geometry.width, geometry.height, Bitmap.Config.ARGB_8888).apply {
+                        copyPixelsFromBuffer(plane.buffer)
+                    }
+                } else {
+                    val padded = Bitmap.createBitmap(
+                        geometry.width + extraWidth,
+                        geometry.height,
+                        Bitmap.Config.ARGB_8888,
+                    )
+                    padded.copyPixelsFromBuffer(plane.buffer)
+                    val cropped = Bitmap.createBitmap(padded, 0, 0, geometry.width, geometry.height)
+                    padded.recycle()
+                    cropped
+                }
             } catch (_: Throwable) {
                 null
             } finally {
@@ -202,14 +235,19 @@ class QrProjectionService : Service() {
             }
 
             if (croppedBitmap == null) {
-                mainHandler.post {
-                    publishResultAndStop(
-                        QrPipeOutcome(
-                            results = emptyList(),
-                            errorCode = ScreenQrContract.ERROR_PIPE_READ_FAILED,
-                            detail = "Failed to capture screen frame.",
+                if (handled.compareAndSet(false, true)) {
+                    timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                    mainHandler.post {
+                        publishResultAndStop(
+                            QrPipeOutcome(
+                                results = emptyList(),
+                                errorCode = ScreenQrContract.ERROR_PIPE_READ_FAILED,
+                                detail = "Failed to capture screen frame.",
+                            )
                         )
-                    )
+                    }
+                } else {
+                    decodingInFlight.set(false)
                 }
                 return@setOnImageAvailableListener
             }
@@ -220,7 +258,20 @@ class QrProjectionService : Service() {
                 } finally {
                     croppedBitmap.recycle()
                 }
-                mainHandler.post { publishResultAndStop(outcome) }
+                if (outcome.isFlagSecureSuspected &&
+                    blankFramesSeen.incrementAndGet() <= MAX_BLANK_FRAME_RETRIES &&
+                    !handled.get()
+                ) {
+                    // Initial VirtualDisplay buffer can be blank during transition; wait for next frame or timeout.
+                    decodingInFlight.set(false)
+                    return@execute
+                }
+                if (handled.compareAndSet(false, true)) {
+                    timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                    mainHandler.post { publishResultAndStop(outcome) }
+                } else {
+                    decodingInFlight.set(false)
+                }
             }
         }, bgHandler)
 
@@ -281,6 +332,8 @@ class QrProjectionService : Service() {
     }
 
     private fun releaseCapture() {
+        settleRunnable?.let { mainHandler.removeCallbacks(it) }
+        settleRunnable = null
         timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         timeoutRunnable = null
         runCatching { virtualDisplay?.release() }
@@ -311,7 +364,11 @@ class QrProjectionService : Service() {
         const val EXTRA_FLAG_SECURE = "flag_secure"
         const val EXTRA_CAPTURE_SOURCE = "capture_source"
         private const val NOTIF_ID = 701
-        private const val CAPTURE_SETTLE_DELAY_MS = 350L
-        private const val CAPTURE_TIMEOUT_MS = 1800L
+        private const val CAPTURE_SETTLE_DELAY_MS = 550L
+        private const val CAPTURE_TIMEOUT_MS = 2200L
+        private const val MAX_BLANK_FRAME_RETRIES = 2
+
+        internal fun hasValidProjectionGrant(resultCode: Int, data: Intent?): Boolean =
+            resultCode == Activity.RESULT_OK && data != null
     }
 }

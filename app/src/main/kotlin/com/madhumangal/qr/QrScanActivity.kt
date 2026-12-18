@@ -326,9 +326,10 @@ class QrScanActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
-        if (incoming.action == ScreenQrContract.ACTION_SCAN_SCREEN_QR) {
-            launchedFromExternalScan = true
-            uiState = uiState.copy(canReturnToCaller = true)
+        val externalScan = incoming.action == ScreenQrContract.ACTION_SCAN_SCREEN_QR
+        if (externalScan || incoming.action == Intent.ACTION_MAIN) {
+            launchedFromExternalScan = externalScan
+            uiState = uiState.copy(canReturnToCaller = externalScan)
         }
         when (val action = QrScanStateHelper.parseIncomingIntent(incoming, getString(R.string.flag_secure_notice))) {
             is IncomingQrIntentAction.FlagSecure -> {

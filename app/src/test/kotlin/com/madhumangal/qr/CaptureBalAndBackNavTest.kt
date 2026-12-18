@@ -5,8 +5,11 @@
 
 package com.madhumangal.qr
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import com.madhumangal.qr.ui.QrUiState
 import dev.madhu.contract.ScreenQrContract
 import java.io.File
@@ -197,5 +200,67 @@ class CaptureBalAndBackNavTest {
         } finally {
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test
+    fun `hasValidProjectionGrant accepts Activity RESULT_OK (-1) and rejects canceled or null data`() {
+        assertEquals(-1, Activity.RESULT_OK)
+        assertTrue(QrProjectionService.hasValidProjectionGrant(Activity.RESULT_OK, Intent()))
+        assertFalse(QrProjectionService.hasValidProjectionGrant(Activity.RESULT_CANCELED, Intent()))
+        assertFalse(QrProjectionService.hasValidProjectionGrant(Activity.RESULT_OK, null))
+    }
+
+    @Test(timeout = 30_000)
+    fun `QrProjectionService does not treat Activity RESULT_OK (-1) as MediaProjection cancelled`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val okIntent = Intent(ctx, QrProjectionService::class.java).apply {
+            putExtra(QrProjectionService.EXTRA_RESULT_CODE, Activity.RESULT_OK)
+            putExtra(QrProjectionService.EXTRA_DATA_INTENT, Intent())
+        }
+        val okController = Robolectric.buildService(QrProjectionService::class.java, okIntent).create().startCommand(0, 0)
+        try {
+            Shadows.shadowOf(ctx.mainLooper).idle()
+            val pending = QrCaptureResultBus.consumePending()
+            assertNotNull(pending)
+            assertFalse(
+                "RESULT_OK (-1) must never fail with MediaProjection cancelled.",
+                pending?.outcome?.detail == "MediaProjection cancelled.",
+            )
+            assertEquals(ScreenQrContract.ERROR_PIPE_READ_FAILED, pending?.outcome?.errorCode)
+        } finally {
+            okController.destroy()
+        }
+
+        val cancelIntent = Intent(ctx, QrProjectionService::class.java).apply {
+            putExtra(QrProjectionService.EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+        }
+        val cancelController = Robolectric.buildService(QrProjectionService::class.java, cancelIntent).create().startCommand(0, 0)
+        try {
+            Shadows.shadowOf(ctx.mainLooper).idle()
+            val pending = QrCaptureResultBus.consumePending()
+            assertNotNull(pending)
+            assertEquals(ScreenQrContract.ERROR_CANCELLED, pending?.outcome?.errorCode)
+            assertEquals("MediaProjection cancelled.", pending?.outcome?.detail)
+        } finally {
+            cancelController.destroy()
+        }
+    }
+
+    @Test
+    fun `QrPipeReceiver extracts content URIs from pipe extra, stream extra, ClipData, and data`() {
+        val uri = Uri.parse("content://io.github.fossrevive.assistant.dev.madhu.qr.pipe/frame/test-1")
+        val pipeIntent = Intent(ScreenQrContract.ACTION_SCAN_SCREEN_QR).putExtra(ScreenQrContract.EXTRA_PIPE_URI, uri.toString())
+        assertEquals(uri, QrPipeReceiver.extractStreamUri(pipeIntent))
+
+        val streamIntent = Intent(ScreenQrContract.ACTION_SCAN_SCREEN_QR).putExtra(Intent.EXTRA_STREAM, uri)
+        assertEquals(uri, QrPipeReceiver.extractStreamUri(streamIntent))
+
+        val clipIntent = Intent(ScreenQrContract.ACTION_SCAN_SCREEN_QR).apply {
+            clipData = ClipData.newRawUri("screen_qr", uri)
+        }
+        assertEquals(uri, QrPipeReceiver.extractStreamUri(clipIntent))
+
+        val dataIntent = Intent(ScreenQrContract.ACTION_SCAN_SCREEN_QR).setDataAndType(uri, ScreenQrContract.MIME_TYPE_PNG)
+        assertEquals(uri, QrPipeReceiver.extractStreamUri(dataIntent))
     }
 }
