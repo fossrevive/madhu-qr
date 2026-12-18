@@ -9,6 +9,7 @@ import android.content.ContentResolver
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.Image
 import android.net.Uri
 import android.os.Build
 import dev.madhu.contract.ScreenQrContract
@@ -159,5 +160,28 @@ object QrPipeReceiver {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    }
+
+    internal fun imageToBitmap(image: Image, width: Int, height: Int): Bitmap? = try {
+        val plane = image.planes[0]
+        val rowStride = plane.rowStride
+        val pixelStride = plane.pixelStride
+        val rowPadding = if (pixelStride > 0) rowStride - pixelStride * width else 0
+        val extraWidth = if (pixelStride > 0 && rowPadding > 0) rowPadding / pixelStride else 0
+        if (extraWidth == 0) {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+                copyPixelsFromBuffer(plane.buffer)
+            }
+        } else {
+            val padded = Bitmap.createBitmap(width + extraWidth, height, Bitmap.Config.ARGB_8888)
+            padded.copyPixelsFromBuffer(plane.buffer)
+            val cropped = Bitmap.createBitmap(padded, 0, 0, width, height)
+            padded.recycle()
+            cropped
+        }
+    } catch (_: Throwable) {
+        null
+    } finally {
+        image.close()
     }
 }

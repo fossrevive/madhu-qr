@@ -46,6 +46,12 @@ class MadhuQrGatesTest(unittest.TestCase):
         self.assertIn('applicationId = "io.github.fossrevive.qr"', gradle_text)
         self.assertTrue((ROOT / "fdroid" / "io.github.fossrevive.qr.yml").is_file())
 
+    def test_dev_release_workflow_uses_monotonic_dev_version_naming(self) -> None:
+        dev_wf = (ROOT / ".github" / "workflows" / "dev_release.yml").read_text(encoding="utf-8")
+        self.assertNotIn("dev-$(date", dev_wf)
+        self.assertIn("-dev.${GITHUB_RUN_NUMBER}", dev_wf)
+        self.assertIn("concurrency:", dev_wf)
+
 
 if __name__ == "__main__":
     unittest.main()

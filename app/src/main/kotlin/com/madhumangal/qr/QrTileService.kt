@@ -23,6 +23,10 @@ class QrTileService : TileService() {
         qsTile?.apply {
             state = Tile.STATE_INACTIVE
             label = getString(R.string.tile_label)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val delayLabel = QrCaptureCountdownPrefs.loadConfig(this@QrTileService).formatBadge()
+                subtitle = "Delay: $delayLabel"
+            }
             updateTile()
         }
     }

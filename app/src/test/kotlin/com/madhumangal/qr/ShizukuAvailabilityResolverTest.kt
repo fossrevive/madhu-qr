@@ -5,6 +5,7 @@
 
 package com.madhumangal.qr
 
+import android.content.pm.PackageInfo
 import dev.madhu.contract.ScreenQrContract
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -12,7 +13,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ShizukuAvailabilityResolverTest {
 
     private class FakeShizukuEnvironment(
@@ -121,6 +129,7 @@ class ShizukuAvailabilityResolverTest {
             "QrMediaProjectionActivity.kt",
             "QrProjectionService.kt",
             "QrPipeReceiver.kt",
+            "QrFloatingTriggerService.kt",
         )
         for (fileName in standardModeFiles) {
             val content = File(sourceRoot, fileName).readText()
@@ -129,5 +138,36 @@ class ShizukuAvailabilityResolverTest {
                 content.contains("Shizuku", ignoreCase = true),
             )
         }
+    }
+
+    @Test
+    fun `ShizukuPackageResolver validates, detects, persists, and clears custom package names`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        assertNull(ShizukuPackageResolver.normalizeValidPackageName("invalid"))
+        assertNull(ShizukuPackageResolver.normalizeValidPackageName("has space.pkg"))
+        assertEquals(
+            "com.repackaged.shizuku",
+            ShizukuPackageResolver.normalizeValidPackageName("  com.repackaged.shizuku "),
+        )
+
+        val saveFailure = ShizukuPackageResolver.saveCustomPackage(ctx, "badpkg")
+        assertTrue(saveFailure.isFailure)
+
+        val saveOk = ShizukuPackageResolver.saveCustomPackage(ctx, "org.fork.shizuku")
+        assertTrue(saveOk.isSuccess)
+        assertEquals("org.fork.shizuku", saveOk.getOrNull())
+        assertEquals("org.fork.shizuku", ShizukuPackageResolver.resolveActivePackage(ctx, isBinderAlive = true))
+
+        val shadowPm = Shadows.shadowOf(ctx.packageManager)
+        val forkInfo = PackageInfo().apply { packageName = "rikka.sui" }
+        shadowPm.installPackage(forkInfo)
+        val detected = ShizukuPackageResolver.detectInstalledPackages(ctx.packageManager)
+        assertTrue("rikka.sui" in detected)
+
+        ShizukuPackageResolver.selectPackage(ctx, "rikka.sui")
+        assertEquals("rikka.sui", ShizukuPackageResolver.resolveActivePackage(ctx, isBinderAlive = false))
+
+        ShizukuPackageResolver.clearCustomPackage(ctx)
+        assertNull(ShizukuPackageResolver.loadPreferences(ctx).customPackage)
     }
 }

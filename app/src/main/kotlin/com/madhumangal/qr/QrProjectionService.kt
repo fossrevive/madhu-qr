@@ -8,10 +8,10 @@ package com.madhumangal.qr
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -59,11 +59,24 @@ class QrProjectionService : Service() {
     private var imageReader: ImageReader? = null
     private var settleRunnable: Runnable? = null
     private var timeoutRunnable: Runnable? = null
+    private var returnPendingIntent: PendingIntent? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!startProjectionForeground()) {
+        val rawDelayMs = intent?.getLongExtra(
+            EXTRA_COUNTDOWN_DELAY_MS,
+            QrCaptureCountdownPrefs.loadEffectiveDelayMs(this),
+        ) ?: QrCaptureCountdownPrefs.loadEffectiveDelayMs(this)
+        val settleDelayMs = QrCaptureCountdownPrefs.resolveServiceSettleDelayMs(rawDelayMs)
+        returnPendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra(EXTRA_RETURN_PENDING_INTENT, PendingIntent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_RETURN_PENDING_INTENT)
+        }
+
+        if (!startProjectionForeground(rawDelayMs)) {
             publishResultAndStop(
                 QrPipeOutcome(
                     results = emptyList(),
@@ -135,18 +148,18 @@ class QrProjectionService : Service() {
             return START_NOT_STICKY
         }
 
-        // Allow consent dialog and translucent activity to dismiss before grabbing the frame.
+        // Allow consent dialog and translucent activity to dismiss (plus configured countdown) before grabbing the frame.
         val settle = Runnable {
             if (!handled.get() && mediaProjection === projection) {
                 captureSingleFrame(projection)
             }
         }
         settleRunnable = settle
-        mainHandler.postDelayed(settle, CAPTURE_SETTLE_DELAY_MS)
+        mainHandler.postDelayed(settle, settleDelayMs)
         return START_NOT_STICKY
     }
 
-    private fun startProjectionForeground(): Boolean {
+    private fun startProjectionForeground(configuredDelayMs: Long): Boolean {
         val channelId = "madhu_qr_projection"
         val nm = getSystemService(NotificationManager::class.java)
         runCatching {
@@ -158,10 +171,15 @@ class QrProjectionService : Service() {
                 )
             )
         }
+        val contentText = if (configuredDelayMs >= 1000L) {
+            "Capturing screen in ${configuredDelayMs}ms..."
+        } else {
+            "Scanning current screen for QR codes"
+        }
         val notification = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_qr_tile)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Scanning current screen for QR codes")
+            .setContentText(contentText)
             .setOngoing(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
@@ -207,32 +225,7 @@ class QrProjectionService : Service() {
                 return@setOnImageAvailableListener
             }
 
-            val croppedBitmap = try {
-                val plane = image.planes[0]
-                val rowStride = plane.rowStride
-                val pixelStride = plane.pixelStride
-                val rowPadding = if (pixelStride > 0) rowStride - pixelStride * geometry.width else 0
-                val extraWidth = if (pixelStride > 0 && rowPadding > 0) rowPadding / pixelStride else 0
-                if (extraWidth == 0) {
-                    Bitmap.createBitmap(geometry.width, geometry.height, Bitmap.Config.ARGB_8888).apply {
-                        copyPixelsFromBuffer(plane.buffer)
-                    }
-                } else {
-                    val padded = Bitmap.createBitmap(
-                        geometry.width + extraWidth,
-                        geometry.height,
-                        Bitmap.Config.ARGB_8888,
-                    )
-                    padded.copyPixelsFromBuffer(plane.buffer)
-                    val cropped = Bitmap.createBitmap(padded, 0, 0, geometry.width, geometry.height)
-                    padded.recycle()
-                    cropped
-                }
-            } catch (_: Throwable) {
-                null
-            } finally {
-                image.close()
-            }
+            val croppedBitmap = QrPipeReceiver.imageToBitmap(image, geometry.width, geometry.height)
 
             if (croppedBitmap == null) {
                 if (handled.compareAndSet(false, true)) {
@@ -320,13 +313,25 @@ class QrProjectionService : Service() {
     private fun publishResultAndStop(outcome: QrPipeOutcome) {
         releaseCapture()
         QrCaptureResultBus.publishOutcome(this, outcome, sourceLabel = "Screen Scan")
+        QrFloatingTriggerService.restoreBubbleIfActive(this)
         if (!QrCaptureResultBus.isScanActivityForeground) {
-            QrScreenCaptureIntents.postResultNotification(this, outcome, sourceLabel = "Screen Scan")
-            val toastText = QrScreenCaptureIntents.buildOutcomeSummaryText(outcome)
-            mainHandler.post {
-                Toast.makeText(applicationContext, toastText, Toast.LENGTH_LONG).show()
+            val shouldReturn = outcome.errorCode != ScreenQrContract.ERROR_CANCELLED
+            val returned = if (shouldReturn) {
+                QrReturnHelper.dispatchReturnToQrApp(this, returnPendingIntent)
+            } else {
+                false
+            }
+            if (returned) {
+                QrReturnHelper.scheduleFallbackNotificationIfBackground(this, outcome, "Screen Scan")
+            } else {
+                QrScreenCaptureIntents.postResultNotification(this, outcome, sourceLabel = "Screen Scan")
+                val toastText = QrScreenCaptureIntents.buildOutcomeSummaryText(outcome)
+                mainHandler.post {
+                    Toast.makeText(applicationContext, toastText, Toast.LENGTH_LONG).show()
+                }
             }
         }
+        returnPendingIntent = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -360,11 +365,12 @@ class QrProjectionService : Service() {
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA_INTENT = "data_intent"
+        const val EXTRA_RETURN_PENDING_INTENT = "return_pending_intent"
+        const val EXTRA_COUNTDOWN_DELAY_MS = "countdown_delay_ms"
         const val EXTRA_STATUS_DETAIL = "status_detail"
         const val EXTRA_FLAG_SECURE = "flag_secure"
         const val EXTRA_CAPTURE_SOURCE = "capture_source"
         private const val NOTIF_ID = 701
-        private const val CAPTURE_SETTLE_DELAY_MS = 550L
         private const val CAPTURE_TIMEOUT_MS = 2200L
         private const val MAX_BLANK_FRAME_RETRIES = 2
 

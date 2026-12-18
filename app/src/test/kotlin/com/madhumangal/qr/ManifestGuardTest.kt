@@ -8,6 +8,7 @@ package com.madhumangal.qr
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.service.quicksettings.TileService
 import dev.madhu.contract.ScreenQrContract
 import java.io.File
 import org.junit.Assert.assertFalse
@@ -97,6 +98,12 @@ class ManifestGuardTest {
         assertTrue(
             "ACTION_SCAN_SCREEN_QR with image/png MIME type must resolve to QrScanActivity",
             QrScreenCaptureIntents.canResolveActivity(ctx, typedPipeIntent),
+        )
+
+        val tilePrefsIntent = Intent(TileService.ACTION_QS_TILE_PREFERENCES).setPackage(ctx.packageName)
+        assertTrue(
+            "ACTION_QS_TILE_PREFERENCES must resolve to QrScanActivity",
+            QrScreenCaptureIntents.canResolveActivity(ctx, tilePrefsIntent),
         )
     }
 }

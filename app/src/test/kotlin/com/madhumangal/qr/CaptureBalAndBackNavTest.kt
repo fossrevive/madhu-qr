@@ -10,6 +10,7 @@ import android.content.ClipData
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
+import android.service.quicksettings.TileService
 import com.madhumangal.qr.ui.QrUiState
 import dev.madhu.contract.ScreenQrContract
 import java.io.File
@@ -262,5 +263,59 @@ class CaptureBalAndBackNavTest {
 
         val dataIntent = Intent(ScreenQrContract.ACTION_SCAN_SCREEN_QR).setDataAndType(uri, ScreenQrContract.MIME_TYPE_PNG)
         assertEquals(uri, QrPipeReceiver.extractStreamUri(dataIntent))
+    }
+
+    @Test
+    fun `QrReturnHelper builds BAL-safe return intent and PendingIntent targeting QrScanActivity`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val intent = QrReturnHelper.buildReturnToAppIntent(ctx)
+        assertEquals(ctx.packageName, intent.`package`)
+        assertEquals(QrScanActivity::class.java.name, intent.component?.className)
+        assertTrue((intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        assertTrue((intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0)
+        assertTrue((intent.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
+        assertTrue(intent.getBooleanExtra(QrReturnHelper.EXTRA_CAPTURE_RETURN, false))
+
+        val pi = QrReturnHelper.buildBalSafeReturnPendingIntent(ctx)
+        assertNotNull(pi)
+        assertNotNull(QrReturnHelper.buildCreatorOptionsBundle())
+        assertNotNull(QrReturnHelper.buildSenderOptionsBundle())
+    }
+
+    @Test
+    fun `parseIncomingIntent opens tile countdown settings on ACTION_QS_TILE_PREFERENCES`() {
+        val intent = Intent(TileService.ACTION_QS_TILE_PREFERENCES)
+        val parsed = QrScanStateHelper.parseIncomingIntent(intent, "flag secure")
+        assertEquals(IncomingQrIntentAction.OpenTileCountdownSettings, parsed)
+    }
+
+    @Test
+    fun `resolveBackNavigation dismisses countdown and shizuku dialogs before exiting`() {
+        val tracker = BackPressExitTracker(2_000L)
+        var updated: QrUiState? = null
+        QrScanStateHelper.resolveBackNavigation(
+            uiState = QrUiState(showCountdownDialog = true),
+            launchedFromExternalScan = false,
+            nowMs = 100L,
+            backPressTracker = tracker,
+            onDismissModal = { updated = it },
+            onClearResults = {},
+            onShowExitToast = {},
+            onExit = {},
+        )
+        assertFalse(updated?.showCountdownDialog ?: true)
+
+        updated = null
+        QrScanStateHelper.resolveBackNavigation(
+            uiState = QrUiState(showShizukuDialog = true),
+            launchedFromExternalScan = false,
+            nowMs = 200L,
+            backPressTracker = tracker,
+            onDismissModal = { updated = it },
+            onClearResults = {},
+            onShowExitToast = {},
+            onExit = {},
+        )
+        assertFalse(updated?.showShizukuDialog ?: true)
     }
 }

@@ -26,9 +26,13 @@ class QrMediaProjectionActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val returnPendingIntent = QrReturnHelper.buildBalSafeReturnPendingIntent(this)
+            val countdownDelayMs = QrCaptureCountdownPrefs.loadEffectiveDelayMs(this)
             val serviceIntent = Intent(this, QrProjectionService::class.java).apply {
                 putExtra(QrProjectionService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(QrProjectionService.EXTRA_DATA_INTENT, result.data)
+                putExtra(QrProjectionService.EXTRA_RETURN_PENDING_INTENT, returnPendingIntent)
+                putExtra(QrProjectionService.EXTRA_COUNTDOWN_DELAY_MS, countdownDelayMs)
             }
             val started = runCatching {
                 ContextCompat.startForegroundService(this, serviceIntent)
@@ -40,6 +44,7 @@ class QrMediaProjectionActivity : ComponentActivity() {
                     detail = "Unable to start screen capture service.",
                 )
                 QrCaptureResultBus.publishOutcome(this, failOutcome, "Screen Scan")
+                QrFloatingTriggerService.restoreBubbleIfActive(this)
                 Toast.makeText(this, failOutcome.detail, Toast.LENGTH_SHORT).show()
             }
         } else {
@@ -49,6 +54,7 @@ class QrMediaProjectionActivity : ComponentActivity() {
                 detail = "Screen capture cancelled.",
             )
             QrCaptureResultBus.publishOutcome(this, cancelOutcome, "Screen Scan")
+            QrFloatingTriggerService.restoreBubbleIfActive(this)
             Toast.makeText(this, cancelOutcome.detail, Toast.LENGTH_SHORT).show()
         }
         finish()

@@ -29,6 +29,14 @@ enum class ShizukuDispatchAction {
     TOAST_NOT_INSTALLED,
 }
 
+data class ShizukuStatusSnapshot(
+    val state: ShizukuAvailabilityState,
+    val activePackage: String? = null,
+    val detectedPackages: List<String> = emptyList(),
+    val selectedPackage: String? = null,
+    val customPackage: String? = null,
+)
+
 data class ShizukuResolution(
     val state: ShizukuAvailabilityState,
     val action: ShizukuDispatchAction,
@@ -76,6 +84,24 @@ object ShizukuAvailabilityResolver {
         val alive = if (installed) env.isBinderAlive() else false
         val granted = if (alive) env.hasPermission() else false
         return resolveState(installed, alive, granted)
+    }
+
+    fun queryDetailedStatus(context: Context): ShizukuStatusSnapshot {
+        val prefs = ShizukuPackageResolver.loadPreferences(context)
+        val binderAlive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        val detected = ShizukuPackageResolver.detectInstalledPackages(
+            packageManager = context.packageManager,
+            extraCandidates = listOfNotNull(prefs.selectedPackage, prefs.customPackage),
+        )
+        val activePkg = ShizukuPackageResolver.resolveActivePackage(context, isBinderAlive = binderAlive)
+        val state = queryCurrentState(context)
+        return ShizukuStatusSnapshot(
+            state = state,
+            activePackage = activePkg,
+            detectedPackages = detected,
+            selectedPackage = prefs.selectedPackage,
+            customPackage = prefs.customPackage,
+        )
     }
 
     fun requestPermissionIfNeeded(
@@ -147,26 +173,22 @@ object ShizukuAvailabilityResolver {
         return resolution
     }
 
-    internal fun isShizukuPackageInstalled(packageManager: PackageManager): Boolean = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.getPackageInfo(
-                SHIZUKU_PACKAGE_NAME,
-                PackageManager.PackageInfoFlags.of(0),
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(SHIZUKU_PACKAGE_NAME, 0)
-        }
-        true
-    }.getOrDefault(false)
+    internal fun isShizukuPackageInstalled(packageManager: PackageManager): Boolean =
+        ShizukuPackageResolver.detectInstalledPackages(packageManager).isNotEmpty()
 }
 
 private class AndroidShizukuEnvironment(
     private val context: Context,
 ) : ShizukuEnvironment {
 
-    override fun isPackageInstalled(): Boolean =
-        ShizukuAvailabilityResolver.isShizukuPackageInstalled(context.packageManager)
+    override fun isPackageInstalled(): Boolean {
+        val prefs = ShizukuPackageResolver.loadPreferences(context)
+        val detected = ShizukuPackageResolver.detectInstalledPackages(
+            packageManager = context.packageManager,
+            extraCandidates = listOfNotNull(prefs.selectedPackage, prefs.customPackage),
+        )
+        return detected.isNotEmpty() || isBinderAlive()
+    }
 
     override fun isBinderAlive(): Boolean =
         runCatching { Shizuku.pingBinder() }.getOrDefault(false)

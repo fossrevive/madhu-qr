@@ -7,10 +7,12 @@ package com.madhumangal.qr
 
 import android.content.Intent
 import android.net.Uri
+import android.service.quicksettings.TileService
 import com.madhumangal.qr.ui.QrUiState
 import dev.madhu.contract.ScreenQrContract
 
 internal sealed interface IncomingQrIntentAction {
+    data object OpenTileCountdownSettings : IncomingQrIntentAction
     data class FlagSecure(val message: String) : IncomingQrIntentAction
     data class PreDecoded(
         val results: List<ScreenQrContract.QrResult>,
@@ -34,6 +36,9 @@ internal object QrScanStateHelper {
         flagSecureNotice: String,
     ): IncomingQrIntentAction {
         if (incoming == null) return IncomingQrIntentAction.None
+        if (incoming.action == TileService.ACTION_QS_TILE_PREFERENCES) {
+            return IncomingQrIntentAction.OpenTileCountdownSettings
+        }
         val preDecodedJson = incoming.getStringExtra(ScreenQrContract.EXTRA_QR_RESULTS)
         val preError = incoming.getIntExtra(ScreenQrContract.EXTRA_ERROR_CODE, ScreenQrContract.ERROR_NONE)
         val flagSecure = incoming.getBooleanExtra(QrProjectionService.EXTRA_FLAG_SECURE, false)
@@ -109,6 +114,8 @@ internal object QrScanStateHelper {
     ) {
         when {
             uiState.showThemeDialog -> onDismissModal(uiState.copy(showThemeDialog = false))
+            uiState.showCountdownDialog -> onDismissModal(uiState.copy(showCountdownDialog = false))
+            uiState.showShizukuDialog -> onDismissModal(uiState.copy(showShizukuDialog = false))
             uiState.showSuggestionsSheet -> onDismissModal(uiState.copy(showSuggestionsSheet = false))
             uiState.showTileGuideDialog -> onDismissModal(uiState.copy(showTileGuideDialog = false))
             launchedFromExternalScan -> onExit()

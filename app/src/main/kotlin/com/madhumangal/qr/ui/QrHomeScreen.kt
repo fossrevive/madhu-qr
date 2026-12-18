@@ -8,8 +8,6 @@ package com.madhumangal.qr.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,9 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,9 +39,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.madhumangal.qr.BuildConfig
+import com.madhumangal.qr.CustomDelayValidation
 import com.madhumangal.qr.ParsedQrPayload
+import com.madhumangal.qr.QrCaptureCountdownPrefs
+import com.madhumangal.qr.QrCountdownConfig
+import com.madhumangal.qr.QrCountdownPreset
 import com.madhumangal.qr.QrHistoryEntry
 import com.madhumangal.qr.ShizukuAvailabilityState
+import com.madhumangal.qr.ShizukuStatusSnapshot
 import dev.madhu.contract.ScreenQrContract
 
 data class QrUiState(
@@ -53,17 +54,23 @@ data class QrUiState(
     val isDecoding: Boolean = false,
     val isFlagSecureSuspected: Boolean = false,
     val shizukuState: ShizukuAvailabilityState = ShizukuAvailabilityState.NOT_INSTALLED,
+    val shizukuStatus: ShizukuStatusSnapshot = ShizukuStatusSnapshot(ShizukuAvailabilityState.NOT_INSTALLED),
+    val countdownConfig: QrCountdownConfig = QrCountdownConfig(QrCountdownPreset.MS_500, 500L),
+    val customCountdownMs: Long = QrCaptureCountdownPrefs.DEFAULT_CUSTOM_DELAY_MS,
+    val isFloatingTriggerActive: Boolean = false,
     val activeResults: List<ScreenQrContract.QrResult> = emptyList(),
     val historyEntries: List<QrHistoryEntry> = emptyList(),
     val isHistoryPaused: Boolean = false,
     val canReturnToCaller: Boolean = false,
     val themeMode: QrThemeMode = QrThemeMode.MATERIAL_YOU,
     val showThemeDialog: Boolean = false,
+    val showCountdownDialog: Boolean = false,
+    val showShizukuDialog: Boolean = false,
     val showTileGuideDialog: Boolean = false,
     val showSuggestionsSheet: Boolean = false,
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QrHomeScreen(
     state: QrUiState,
@@ -72,7 +79,18 @@ fun QrHomeScreen(
     onScanScreen: () -> Unit,
     onShizukuSnap: () -> Unit,
     onPinQsTile: () -> Unit,
-    onShizukuCardClick: () -> Unit,
+    onOpenCountdownSettings: () -> Unit = {},
+    onApplyCountdownPreset: (QrCountdownPreset) -> Unit = {},
+    onApplyCustomCountdownMs: (String) -> CustomDelayValidation = {
+        QrCaptureCountdownPrefs.validateCustomDelayInput(it)
+    },
+    onDismissCountdownSettings: () -> Unit = {},
+    onToggleFloatingTrigger: () -> Unit = {},
+    onOpenShizukuSettings: () -> Unit = {},
+    onDismissShizukuSettings: () -> Unit = {},
+    onSelectShizukuPackage: (String?) -> Unit = {},
+    onSaveCustomShizukuPackage: (String) -> Result<String> = { Result.success(it) },
+    onClearCustomShizukuPackage: () -> Unit = {},
     onCopyPayload: (text: String, label: String, toast: String) -> Unit,
     onSharePayload: (String) -> Unit,
     onOpenPayload: (ParsedQrPayload) -> Unit,
@@ -141,7 +159,7 @@ fun QrHomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
                 PrivacyStatusStrip(statusMessage = state.statusMessage, isDecoding = state.isDecoding)
@@ -155,17 +173,23 @@ fun QrHomeScreen(
 
             item {
                 HeroActionHub(
+                    countdownConfig = state.countdownConfig,
+                    isFloatingTriggerActive = state.isFloatingTriggerActive,
+                    themeMode = state.themeMode,
                     onPickScreenshot = onPickScreenshot,
                     onScanScreen = onScanScreen,
-                    onShizukuSnap = onShizukuSnap,
                     onPinQsTile = onPinQsTile,
+                    onOpenCountdownSettings = onOpenCountdownSettings,
+                    onToggleFloatingTrigger = onToggleFloatingTrigger,
+                    onOpenThemePicker = onOpenThemePicker,
                 )
             }
 
             item {
-                ShizukuStatusCard(
-                    shizukuState = state.shizukuState,
-                    onClick = onShizukuCardClick,
+                CompactShizukuChipRow(
+                    snapshot = state.shizukuStatus,
+                    onActionClick = onShizukuSnap,
+                    onOpenSettings = onOpenShizukuSettings,
                 )
             }
 
@@ -218,28 +242,31 @@ fun QrHomeScreen(
     }
 
     if (state.showThemeDialog) {
-        AlertDialog(
-            onDismissRequest = onDismissThemePicker,
-            title = { Text("Appearance Theme") },
-            text = {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    QrThemeMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = state.themeMode == mode,
-                            onClick = { onSelectTheme(mode) },
-                            label = { Text(mode.label) },
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = onDismissThemePicker) {
-                    Text("Close")
-                }
-            },
+        QrThemePickerDialog(
+            currentMode = state.themeMode,
+            onSelectTheme = onSelectTheme,
+            onDismiss = onDismissThemePicker,
+        )
+    }
+
+    if (state.showCountdownDialog) {
+        CountdownSettingsDialog(
+            currentConfig = state.countdownConfig,
+            initialCustomMs = state.customCountdownMs,
+            onApplyPreset = onApplyCountdownPreset,
+            onApplyCustomMs = onApplyCustomCountdownMs,
+            onDismiss = onDismissCountdownSettings,
+        )
+    }
+
+    if (state.showShizukuDialog) {
+        ShizukuSettingsDialog(
+            snapshot = state.shizukuStatus,
+            onSelectPackage = onSelectShizukuPackage,
+            onSaveCustomPackage = onSaveCustomShizukuPackage,
+            onClearCustomPackage = onClearCustomShizukuPackage,
+            onRunShizukuSnap = onShizukuSnap,
+            onDismiss = onDismissShizukuSettings,
         )
     }
 

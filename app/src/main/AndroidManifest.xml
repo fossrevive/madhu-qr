@@ -5,6 +5,8 @@
     <!-- Zero CAMERA, STORAGE, INTERNET, or AccessibilityService permissions. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <queries>
         <intent>
@@ -12,6 +14,10 @@
             <data android:scheme="mailto" />
         </intent>
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="rikka.sui" />
+        <package android:name="moe.shizuku.privileged.api.debug" />
+        <package android:name="com.github.kr328.shizuku" />
+        <package android:name="io.github.vvb2060.shizuku" />
         <package android:name="com.android.systemui" />
         <package android:name="io.github.fossrevive.assistant" />
         <package android:name="io.github.fossrevive.assistant.beta" />
@@ -64,6 +70,10 @@
                 <action android:name="dev.madhu.action.DISCOVER_PLUGIN" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <meta-data
                 android:name="dev.madhu.contract.version"
                 android:value="1" />
@@ -101,6 +111,16 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <service
+            android:name=".QrFloatingTriggerService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Optional user-enabled floating button for one-shot single-frame screen QR capture." />
+        </service>
 
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

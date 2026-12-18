@@ -195,4 +195,9 @@ object QrScreenCaptureIntents {
             nm.notify(RESULT_NOTIF_ID, notif)
         }
     }
+
+    fun cancelResultNotification(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { nm.cancel(RESULT_NOTIF_ID) }
+    }
 }

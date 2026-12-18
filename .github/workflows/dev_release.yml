@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (optional; defaults to dev-YYYYMMDD-HHMM)"
+        description: "Release tag (optional; defaults to v0.1.0-dev.<run_number>)"
         required: false
         type: string
         default: ""
@@ -92,12 +92,21 @@ jobs:
           INPUT_TAG="${{ inputs.release_tag }}"
           REF_TYPE="${{ github.ref_type }}"
           REF_NAME="${{ github.ref_name }}"
+          BASE_VERSION="0.1.0"
+          if [ -f version.properties ]; then
+            MAJOR_V="$(awk -F= '/^MAJOR=/{gsub(/[[:space:]]/, "", $2); print $2}' version.properties)"
+            MINOR_V="$(awk -F= '/^MINOR=/{gsub(/[[:space:]]/, "", $2); print $2}' version.properties)"
+            PATCH_V="$(awk -F= '/^PATCH=/{gsub(/[[:space:]]/, "", $2); print $2}' version.properties)"
+            if [ -n "$MAJOR_V" ] && [ -n "$MINOR_V" ] && [ -n "$PATCH_V" ]; then
+              BASE_VERSION="${MAJOR_V}.${MINOR_V}.${PATCH_V}"
+            fi
+          fi
           if [ -n "$INPUT_TAG" ]; then
             TARGET_TAG="$INPUT_TAG"
           elif [ "$REF_TYPE" = "tag" ]; then
             TARGET_TAG="$REF_NAME"
           else
-            TARGET_TAG="dev-$(date -u +%Y%m%d-%H%M)"
+            TARGET_TAG="v${BASE_VERSION}-dev.${GITHUB_RUN_NUMBER}"
           fi
           DEV_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
           DEV_VERSION_NAME="${TARGET_TAG#v}"
