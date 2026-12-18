@@ -40,6 +40,7 @@ object QrCaptureCountdownPrefs {
     private const val PREFS_NAME = "madhu_qr_countdown_prefs"
     private const val KEY_PRESET = "countdown_preset"
     private const val KEY_CUSTOM_MS = "countdown_custom_ms"
+    private const val KEY_USE_PREDEFINED_TILE_INSTANT = "use_predefined_tile_instant"
 
     const val MIN_OFF_SETTLE_DELAY_MS = 150L
     const val DEFAULT_CUSTOM_DELAY_MS = 1500L
@@ -107,5 +108,18 @@ object QrCaptureCountdownPrefs {
     fun resolveServiceSettleDelayMs(configuredDelayMs: Long): Long {
         val bounded = configuredDelayMs.coerceIn(0L, MAX_CUSTOM_DELAY_MS)
         return if (bounded < MIN_OFF_SETTLE_DELAY_MS) MIN_OFF_SETTLE_DELAY_MS else bounded
+    }
+
+    fun isPredefinedTileInstantCaptureEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_USE_PREDEFINED_TILE_INSTANT, false)
+
+    fun setPredefinedTileInstantCaptureEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_USE_PREDEFINED_TILE_INSTANT, enabled)
+            .apply()
     }
 }

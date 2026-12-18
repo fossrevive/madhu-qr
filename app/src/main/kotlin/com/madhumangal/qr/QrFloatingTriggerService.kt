@@ -13,36 +13,37 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
-import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.ImageButton
-import android.widget.ImageView
+import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlin.math.abs
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Strictly optional, low-memory floating single-frame QR capture button.
- * Uses a single lightweight native ImageButton (no Compose UI tree) and hides itself during capture.
+ * Strictly optional, low-memory floating single-frame QR capture overlay anchored at bottom-right.
+ * Supports standard dismissal via a visible close (`×`) button, drag-to-dismiss target, or
+ * notification action, and hides itself automatically while a single frame is captured.
  */
 class QrFloatingTriggerService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
-    private var bubbleView: ImageButton? = null
+    private var overlayContainer: FrameLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var dismissTargetView: TextView? = null
     private val autoRestoreRunnable = Runnable { setBubbleVisible(true) }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -59,16 +60,12 @@ class QrFloatingTriggerService : Service() {
                 return START_STICKY
             }
         }
-        if (!Settings.canDrawOverlays(this)) {
+        if (!Settings.canDrawOverlays(this) || !startOverlayForeground()) {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!startOverlayForeground()) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        isRunning = true
-        ensureBubbleAttached()
+        updateRunningState(true)
+        ensureOverlayAttached()
         return START_STICKY
     }
 
@@ -76,18 +73,13 @@ class QrFloatingTriggerService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         runCatching {
             nm?.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "Floating QR Button",
-                    NotificationManager.IMPORTANCE_LOW,
-                ),
+                NotificationChannel(CHANNEL_ID, "Floating QR Button", NotificationManager.IMPORTANCE_LOW),
             )
         }
-        val stopIntent = Intent(this, QrFloatingTriggerService::class.java).apply { action = ACTION_STOP }
         val stopPi = PendingIntent.getService(
             this,
             STOP_REQ_CODE,
-            stopIntent,
+            Intent(this, QrFloatingTriggerService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val openPi = PendingIntent.getActivity(
@@ -99,7 +91,7 @@ class QrFloatingTriggerService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_qr_tile)
             .setContentTitle("Madhu QR Floating Trigger")
-            .setContentText("Tap floating QR button on any screen for single-frame scan")
+            .setContentText("Tap floating QR button on any screen or tap × to dismiss")
             .setOngoing(true)
             .setContentIntent(openPi)
             .addAction(0, "Turn Off", stopPi)
@@ -115,43 +107,21 @@ class QrFloatingTriggerService : Service() {
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun ensureBubbleAttached() {
-        if (bubbleView != null) {
+    private fun ensureOverlayAttached() {
+        if (overlayContainer != null) {
             setBubbleVisible(true)
             return
         }
         val wm = getSystemService(WindowManager::class.java) ?: return
         windowManager = wm
         val density = resources.displayMetrics.density
-        val sizePx = (52 * density).toInt()
-        val padPx = (12 * density).toInt()
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
-
-        val button = ImageButton(this).apply {
-            contentDescription = "Capture screen QR"
-            setImageResource(R.drawable.ic_qr_tile)
-            setColorFilter(Color.WHITE)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(padPx, padPx, padPx, padPx)
-            elevation = 8f * density
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#059669"))
-                setStroke((2 * density).toInt(), Color.WHITE)
-            }
-        }
-
-        val params = WindowManager.LayoutParams(
-            sizePx,
-            sizePx,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = (16 * density).toInt()
-            y = (220 * density).toInt()
-        }
+        val bottomInsetPx = QrFloatingOverlayHelper.resolveBottomSafeInsetPx(wm, density)
+        val views = QrFloatingOverlayHelper.buildOverlayViews(
+            context = this,
+            bottomInsetPx = bottomInsetPx,
+            onCloseClick = { stopSelf() },
+        )
 
         var downRawX = 0f
         var downRawY = 0f
@@ -159,64 +129,96 @@ class QrFloatingTriggerService : Service() {
         var startY = 0
         var dragging = false
 
-        button.setOnTouchListener { _, event ->
+        views.scanButton.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = event.rawX
                     downRawY = event.rawY
-                    startX = params.x
-                    startY = params.y
+                    startX = views.layoutParams.x
+                    startY = views.layoutParams.y
                     dragging = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - downRawX).toInt()
                     val dy = (event.rawY - downRawY).toInt()
-                    if (abs(dx) > touchSlop || abs(dy) > touchSlop) dragging = true
+                    if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                        dragging = true
+                        showDismissTarget(wm, density, bottomInsetPx)
+                    }
                     if (dragging) {
-                        params.x = startX + dx
-                        params.y = startY + dy
-                        runCatching { wm.updateViewLayout(button, params) }
+                        val (screenW, screenH) = QrFloatingOverlayHelper.resolveScreenBoundsPx(this, wm)
+                        val horizontalSign = if (resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL) 1 else -1
+                        views.layoutParams.x = (startX + dx * horizontalSign).coerceIn(0, maxOf(0, screenW - views.containerSizePx))
+                        views.layoutParams.y = (startY - dy).coerceIn(0, maxOf(0, screenH - views.containerSizePx))
+                        runCatching { wm.updateViewLayout(views.container, views.layoutParams) }
+                        dismissTargetView?.let { pill ->
+                            val inZone = QrFloatingOverlayHelper.isInDismissZone(event.rawX, event.rawY, screenW, screenH, density)
+                            QrFloatingOverlayHelper.updateDismissTargetView(pill, inZone, density)
+                        }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!dragging) triggerSingleFrameCapture()
+                    val (screenW, screenH) = QrFloatingOverlayHelper.resolveScreenBoundsPx(this, wm)
+                    val shouldDismiss = dragging && QrFloatingOverlayHelper.isInDismissZone(event.rawX, event.rawY, screenW, screenH, density)
+                    hideDismissTarget(wm)
+                    if (shouldDismiss) {
+                        stopSelf()
+                    } else if (!dragging) {
+                        triggerSingleFrameCapture()
+                    }
                     true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    hideDismissTarget(wm)
+                    false
                 }
                 else -> false
             }
         }
 
         runCatching {
-            wm.addView(button, params)
-            bubbleView = button
-            layoutParams = params
+            wm.addView(views.container, views.layoutParams)
+            overlayContainer = views.container
+            layoutParams = views.layoutParams
         }.onFailure {
             stopSelf()
         }
+    }
+
+    private fun showDismissTarget(wm: WindowManager, density: Float, bottomInsetPx: Int) {
+        if (dismissTargetView != null) return
+        val pill = QrFloatingOverlayHelper.createDismissTargetView(this, density)
+        val params = QrFloatingOverlayHelper.createDismissTargetParams(density, bottomInsetPx)
+        runCatching {
+            wm.addView(pill, params)
+            dismissTargetView = pill
+        }
+    }
+
+    private fun hideDismissTarget(wm: WindowManager?) {
+        dismissTargetView?.let { view -> runCatching { wm?.removeViewImmediate(view) } }
+        dismissTargetView = null
     }
 
     private fun triggerSingleFrameCapture() {
         setBubbleVisible(false)
         mainHandler.removeCallbacks(autoRestoreRunnable)
         mainHandler.postDelayed(autoRestoreRunnable, SAFETY_RESTORE_MS)
-        val launchIntent = QrScreenCaptureIntents.buildTileProjectionIntent(this)
-        val launched = runCatching { startActivity(launchIntent) }.isSuccess
-        if (!launched) {
-            setBubbleVisible(true)
-        }
+        QrCaptureRouter.startFloatingTriggerCapture(this, QrCaptureCountdownPrefs.loadEffectiveDelayMs(this))
     }
 
     private fun setBubbleVisible(visible: Boolean) {
-        bubbleView?.visibility = if (visible) View.VISIBLE else View.GONE
+        overlayContainer?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     override fun onDestroy() {
-        isRunning = false
+        updateRunningState(false)
         mainHandler.removeCallbacks(autoRestoreRunnable)
-        bubbleView?.let { view -> runCatching { windowManager?.removeViewImmediate(view) } }
-        bubbleView = null
+        hideDismissTarget(windowManager)
+        overlayContainer?.let { view -> runCatching { windowManager?.removeViewImmediate(view) } }
+        overlayContainer = null
         layoutParams = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         super.onDestroy()
@@ -235,6 +237,24 @@ class QrFloatingTriggerService : Service() {
         var isRunning: Boolean = false
             private set
 
+        private val _runningState = MutableStateFlow(false)
+        val runningState: StateFlow<Boolean> = _runningState.asStateFlow()
+
+        private fun updateRunningState(running: Boolean) {
+            isRunning = running
+            _runningState.value = running
+        }
+
+        internal fun createDefaultLayoutParams(
+            containerSizePx: Int,
+            density: Float,
+            bottomInsetPx: Int,
+        ): WindowManager.LayoutParams = QrFloatingOverlayHelper.createDefaultLayoutParams(
+            containerSizePx = containerSizePx,
+            density = density,
+            bottomInsetPx = bottomInsetPx,
+        )
+
         fun start(context: Context): Boolean {
             if (!Settings.canDrawOverlays(context)) return false
             val intent = Intent(context, QrFloatingTriggerService::class.java)
@@ -245,7 +265,7 @@ class QrFloatingTriggerService : Service() {
         }
 
         fun stop(context: Context) {
-            isRunning = false
+            updateRunningState(false)
             runCatching { context.stopService(Intent(context, QrFloatingTriggerService::class.java)) }
         }
 

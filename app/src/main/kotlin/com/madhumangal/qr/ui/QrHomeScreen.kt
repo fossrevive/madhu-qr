@@ -7,6 +7,7 @@ package com.madhumangal.qr.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.Palette
@@ -29,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -41,10 +44,12 @@ import androidx.compose.ui.unit.dp
 import com.madhumangal.qr.BuildConfig
 import com.madhumangal.qr.CustomDelayValidation
 import com.madhumangal.qr.ParsedQrPayload
+import com.madhumangal.qr.PrimaryCaptureEngine
 import com.madhumangal.qr.QrCaptureCountdownPrefs
 import com.madhumangal.qr.QrCountdownConfig
 import com.madhumangal.qr.QrCountdownPreset
 import com.madhumangal.qr.QrHistoryEntry
+import com.madhumangal.qr.QrScreenshotAccessibilityService
 import com.madhumangal.qr.ShizukuAvailabilityState
 import com.madhumangal.qr.ShizukuStatusSnapshot
 import dev.madhu.contract.ScreenQrContract
@@ -53,6 +58,10 @@ data class QrUiState(
     val statusMessage: String = "Offline & ready. Pick a screenshot or scan any app screen.",
     val isDecoding: Boolean = false,
     val isFlagSecureSuspected: Boolean = false,
+    val primaryCaptureEngine: PrimaryCaptureEngine = PrimaryCaptureEngine.MEDIA_PROJECTION_FALLBACK,
+    val isAccessibilitySupported: Boolean = QrScreenshotAccessibilityService.isSupported(),
+    val isAccessibilityEnabled: Boolean = false,
+    val usePredefinedTileInstant: Boolean = false,
     val shizukuState: ShizukuAvailabilityState = ShizukuAvailabilityState.NOT_INSTALLED,
     val shizukuStatus: ShizukuStatusSnapshot = ShizukuStatusSnapshot(ShizukuAvailabilityState.NOT_INSTALLED),
     val countdownConfig: QrCountdownConfig = QrCountdownConfig(QrCountdownPreset.MS_500, 500L),
@@ -66,6 +75,7 @@ data class QrUiState(
     val showThemeDialog: Boolean = false,
     val showCountdownDialog: Boolean = false,
     val showShizukuDialog: Boolean = false,
+    val showFallbackPromptDialog: Boolean = false,
     val showTileGuideDialog: Boolean = false,
     val showSuggestionsSheet: Boolean = false,
 )
@@ -77,6 +87,10 @@ fun QrHomeScreen(
     snackbarHostState: SnackbarHostState,
     onPickScreenshot: () -> Unit,
     onScanScreen: () -> Unit,
+    onContinueMediaProjectionFallback: () -> Unit = {},
+    onDismissFallbackPrompt: () -> Unit = {},
+    onOpenAccessibilitySettings: () -> Unit = {},
+    onTogglePredefinedTileInstant: (Boolean) -> Unit = {},
     onShizukuSnap: () -> Unit,
     onPinQsTile: () -> Unit,
     onOpenCountdownSettings: () -> Unit = {},
@@ -115,12 +129,23 @@ fun QrHomeScreen(
                 ),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.QrCodeScanner,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(26.dp),
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.QrCodeScanner,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
@@ -129,7 +154,7 @@ fun QrHomeScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "v${BuildConfig.VERSION_NAME} • ${state.themeMode.label}",
+                                text = "v${BuildConfig.VERSION_NAME} • Offline",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -162,7 +187,11 @@ fun QrHomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                PrivacyStatusStrip(statusMessage = state.statusMessage, isDecoding = state.isDecoding)
+                PrivacyStatusStrip(
+                    statusMessage = state.statusMessage,
+                    isDecoding = state.isDecoding,
+                    captureEngine = state.primaryCaptureEngine,
+                )
             }
 
             item {
@@ -173,12 +202,24 @@ fun QrHomeScreen(
 
             item {
                 HeroActionHub(
-                    countdownConfig = state.countdownConfig,
-                    isFloatingTriggerActive = state.isFloatingTriggerActive,
-                    themeMode = state.themeMode,
+                    captureEngine = state.primaryCaptureEngine,
+                    usePredefinedTileInstant = state.usePredefinedTileInstant,
                     onPickScreenshot = onPickScreenshot,
                     onScanScreen = onScanScreen,
                     onPinQsTile = onPinQsTile,
+                )
+            }
+
+            item {
+                CaptureControlsCard(
+                    isAccessibilitySupported = state.isAccessibilitySupported,
+                    isAccessibilityEnabled = state.isAccessibilityEnabled,
+                    usePredefinedTileInstant = state.usePredefinedTileInstant,
+                    countdownConfig = state.countdownConfig,
+                    isFloatingTriggerActive = state.isFloatingTriggerActive,
+                    themeMode = state.themeMode,
+                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    onTogglePredefinedTileInstant = onTogglePredefinedTileInstant,
                     onOpenCountdownSettings = onOpenCountdownSettings,
                     onToggleFloatingTrigger = onToggleFloatingTrigger,
                     onOpenThemePicker = onOpenThemePicker,
@@ -276,5 +317,14 @@ fun QrHomeScreen(
 
     if (state.showTileGuideDialog) {
         ManualQsTileDialog(onDismiss = onDismissTileGuide)
+    }
+
+    if (state.showFallbackPromptDialog) {
+        MediaProjectionFallbackDialog(
+            isAccessibilitySupported = state.isAccessibilitySupported,
+            onEnableAccessibilityScreenshot = onOpenAccessibilitySettings,
+            onContinueFallback = onContinueMediaProjectionFallback,
+            onDismiss = onDismissFallbackPrompt,
+        )
     }
 }

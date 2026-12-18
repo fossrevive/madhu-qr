@@ -6,6 +6,7 @@
 package com.madhumangal.qr
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,5 +68,20 @@ class QrCaptureCountdownPrefsTest {
             QrCaptureCountdownPrefs.MAX_CUSTOM_DELAY_MS,
             QrCaptureCountdownPrefs.resolveServiceSettleDelayMs(99_999L),
         )
+    }
+
+    @Test
+    fun `predefined tile instant capture defaults to false and persists toggle`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        assertFalse(QrCaptureCountdownPrefs.isPredefinedTileInstantCaptureEnabled(ctx))
+        assertTrue(QrTileService.shouldShowDialogOnTap(ctx))
+
+        QrCaptureCountdownPrefs.setPredefinedTileInstantCaptureEnabled(ctx, true)
+        assertTrue(QrCaptureCountdownPrefs.isPredefinedTileInstantCaptureEnabled(ctx))
+        assertFalse(QrTileService.shouldShowDialogOnTap(ctx))
+
+        QrCaptureCountdownPrefs.setPredefinedTileInstantCaptureEnabled(ctx, false)
+        assertFalse(QrCaptureCountdownPrefs.isPredefinedTileInstantCaptureEnabled(ctx))
+        assertTrue(QrTileService.shouldShowDialogOnTap(ctx))
     }
 }

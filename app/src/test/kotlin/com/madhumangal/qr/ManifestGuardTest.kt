@@ -43,17 +43,34 @@ class ManifestGuardTest {
             "android.permission.WRITE_EXTERNAL_STORAGE",
             "android.permission.READ_MEDIA_IMAGES",
             "android.permission.INTERNET",
-            "android.permission.BIND_ACCESSIBILITY_SERVICE",
             "android.permission.QUERY_ALL_PACKAGES",
         )
         for (perm in forbidden) {
             assertFalse("Forbidden permission found in merged manifest: $perm", perm in requested)
             assertFalse("Forbidden permission found in source manifest: $perm", manifestText.contains(perm))
         }
+        assertFalse(
+            "BIND_ACCESSIBILITY_SERVICE must never be requested in uses-permission",
+            "android.permission.BIND_ACCESSIBILITY_SERVICE" in requested,
+        )
         assertTrue(
             "Expected FOREGROUND_SERVICE_MEDIA_PROJECTION in merged manifest",
             "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" in requested,
         )
+    }
+
+    @Test
+    fun `accessibility screenshot service enforces canTakeScreenshot true and zero window reading`() {
+        val a11yXml = listOf(
+            File("app/src/main/res/xml/qr_screenshot_accessibility_service.xml"),
+            File("src/main/res/xml/qr_screenshot_accessibility_service.xml"),
+        ).firstOrNull { it.isFile } ?: error("Could not locate qr_screenshot_accessibility_service.xml")
+        val xmlText = a11yXml.readText()
+        assertTrue(xmlText.contains("android:canTakeScreenshot=\"true\""))
+        assertTrue(xmlText.contains("android:canRetrieveWindowContent=\"false\""))
+        assertFalse(xmlText.contains("canRetrieveWindowContent=\"true\""))
+        assertFalse(xmlText.contains("flagRetrieveInteractiveWindows"))
+        assertFalse(xmlText.contains("flagReportViewIds"))
     }
 
     @Test

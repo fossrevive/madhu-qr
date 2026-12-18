@@ -5,67 +5,76 @@
 
 package com.madhumangal.qr
 
-import android.app.PendingIntent
-import android.content.Intent
+import android.content.Context
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import android.widget.Toast
 
 /**
- * Quick Settings Tile launching one-shot MediaProjection screen QR capture.
- * Operates with zero CAMERA, STORAGE, or AccessibilityService permissions.
+ * Quick Settings Tile for single-frame screen QR capture.
+ * - When "Use predefined tile settings (instant capture on tap)" is OFF (default),
+ *   tapping opens Android's native `showDialog(...)` delay picker modal.
+ * - When ON, tapping collapses Quick Settings and captures immediately via zero-popup primary paths
+ *   or explicit MediaProjection fallback.
+ * - Long-pressing opens in-app tile/countdown settings via ACTION_QS_TILE_PREFERENCES.
  */
 class QrTileService : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
+        refreshTileMetadata()
+    }
+
+    override fun onClick() {
+        super.onClick()
+        if (shouldShowDialogOnTap(this)) {
+            if (isLocked) {
+                unlockAndRun { openTileCaptureDialog() }
+            } else {
+                openTileCaptureDialog()
+            }
+        } else {
+            val delayMs = QrCaptureCountdownPrefs.loadEffectiveDelayMs(this)
+            if (isLocked) {
+                unlockAndRun { QrCaptureRouter.startTileCapture(this, delayMs) }
+            } else {
+                QrCaptureRouter.startTileCapture(this, delayMs)
+            }
+        }
+    }
+
+    private fun refreshTileMetadata() {
         qsTile?.apply {
             state = Tile.STATE_INACTIVE
             label = getString(R.string.tile_label)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val delayLabel = QrCaptureCountdownPrefs.loadConfig(this@QrTileService).formatBadge()
-                subtitle = "Delay: $delayLabel"
+                val instant = QrCaptureCountdownPrefs.isPredefinedTileInstantCaptureEnabled(this@QrTileService)
+                subtitle = if (instant) "Instant • $delayLabel" else "Prompt • $delayLabel"
             }
             updateTile()
         }
     }
 
-    override fun onClick() {
-        super.onClick()
-        val intent = QrScreenCaptureIntents.buildTileProjectionIntent(this)
-        if (!QrScreenCaptureIntents.canResolveActivity(this, intent)) {
-            Toast.makeText(this, "Screen QR capture launcher is unavailable.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (isLocked) {
-            unlockAndRun { launchProjectionActivity(intent) }
-        } else {
-            launchProjectionActivity(intent)
-        }
-    }
-
-    private fun launchProjectionActivity(intent: Intent) {
-        val launched = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val pi = PendingIntent.getActivity(
-                    this,
-                    TILE_REQUEST_CODE,
-                    intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                startActivityAndCollapse(pi)
-            } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(intent)
-            }
-        }.isSuccess
-        if (!launched) {
-            Toast.makeText(this, "Unable to open screen capture prompt; open Madhu QR directly.", Toast.LENGTH_LONG).show()
+    private fun openTileCaptureDialog() {
+        val dialog = QrTileDialogHelper.buildQuickCaptureDialog(
+            context = this,
+            engine = QrCaptureRouter.resolvePrimaryEngine(this),
+            initialConfig = QrCaptureCountdownPrefs.loadConfig(this),
+            initialCustomMs = QrCaptureCountdownPrefs.loadCustomMs(this),
+            onScanNow = { selectedDelayMs ->
+                refreshTileMetadata()
+                QrCaptureRouter.startTileCapture(this, selectedDelayMs)
+            },
+        )
+        val shown = runCatching { showDialog(dialog) }.isSuccess
+        if (!shown) {
+            QrCaptureRouter.startTileCapture(this, QrCaptureCountdownPrefs.loadEffectiveDelayMs(this))
         }
     }
 
     companion object {
-        private const val TILE_REQUEST_CODE = 7001
+        internal fun shouldShowDialogOnTap(context: Context): Boolean =
+            !QrCaptureCountdownPrefs.isPredefinedTileInstantCaptureEnabled(context)
     }
 }

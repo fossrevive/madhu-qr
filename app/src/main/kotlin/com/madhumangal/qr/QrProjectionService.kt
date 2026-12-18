@@ -24,7 +24,6 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import dev.madhu.contract.ScreenQrContract
@@ -312,25 +311,13 @@ class QrProjectionService : Service() {
 
     private fun publishResultAndStop(outcome: QrPipeOutcome) {
         releaseCapture()
-        QrCaptureResultBus.publishOutcome(this, outcome, sourceLabel = "Screen Scan")
-        QrFloatingTriggerService.restoreBubbleIfActive(this)
-        if (!QrCaptureResultBus.isScanActivityForeground) {
-            val shouldReturn = outcome.errorCode != ScreenQrContract.ERROR_CANCELLED
-            val returned = if (shouldReturn) {
-                QrReturnHelper.dispatchReturnToQrApp(this, returnPendingIntent)
-            } else {
-                false
-            }
-            if (returned) {
-                QrReturnHelper.scheduleFallbackNotificationIfBackground(this, outcome, "Screen Scan")
-            } else {
-                QrScreenCaptureIntents.postResultNotification(this, outcome, sourceLabel = "Screen Scan")
-                val toastText = QrScreenCaptureIntents.buildOutcomeSummaryText(outcome)
-                mainHandler.post {
-                    Toast.makeText(applicationContext, toastText, Toast.LENGTH_LONG).show()
-                }
-            }
-        }
+        QrCaptureOutcomeDispatcher.publishAndReturn(
+            context = this,
+            outcome = outcome,
+            sourceLabel = "Screen Scan",
+            returnPendingIntent = returnPendingIntent,
+            allowDirectContextLaunch = false,
+        )
         returnPendingIntent = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()

@@ -5,19 +5,26 @@
 
 package com.madhumangal.qr.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.core.view.WindowCompat
 
 enum class QrThemeMode(val label: String) {
     AUTO("Auto"),
@@ -100,9 +107,11 @@ private val EmeraldDarkScheme = darkColorScheme(
     onSurface = Color(0xFFF1F5F9),
     surfaceVariant = Color(0xFF16202C),
     onSurfaceVariant = Color(0xFF94A3B8),
+    surfaceContainerLowest = Color(0xFF060A0F),
     surfaceContainerLow = Color(0xFF0F1720),
     surfaceContainer = Color(0xFF141E29),
     surfaceContainerHigh = Color(0xFF1C2836),
+    surfaceContainerHighest = Color(0xFF243344),
     outline = Color(0xFF2D3C4E),
     outlineVariant = Color(0xFF1E293B),
     error = Color(0xFFF87171),
@@ -115,9 +124,11 @@ private val EmeraldAmoledScheme = EmeraldDarkScheme.copy(
     background = Color(0xFF000000),
     surface = Color(0xFF000000),
     surfaceVariant = Color(0xFF0C0C0F),
-    surfaceContainerLow = Color(0xFF060608),
-    surfaceContainer = Color(0xFF0C0C10),
-    surfaceContainerHigh = Color(0xFF14141A),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF070709),
+    surfaceContainer = Color(0xFF0E0E13),
+    surfaceContainerHigh = Color(0xFF16161D),
+    surfaceContainerHighest = Color(0xFF1E1E27),
     outline = Color(0xFF26262F),
     outlineVariant = Color(0xFF17171D),
 )
@@ -139,9 +150,11 @@ private val EmeraldLightScheme = lightColorScheme(
     onSurface = Color(0xFF0F172A),
     surfaceVariant = Color(0xFFE2E8F0),
     onSurfaceVariant = Color(0xFF475569),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
     surfaceContainerLow = Color(0xFFF1F5F9),
     surfaceContainer = Color(0xFFEBF0F5),
     surfaceContainerHigh = Color(0xFFE2E8F0),
+    surfaceContainerHighest = Color(0xFFD6DFE9),
     outline = Color(0xFFCBD5E1),
     outlineVariant = Color(0xFFE2E8F0),
     error = Color(0xFFDC2626),
@@ -149,6 +162,19 @@ private val EmeraldLightScheme = lightColorScheme(
     errorContainer = Color(0xFFFEE2E2),
     onErrorContainer = Color(0xFF7F1D1D),
 )
+
+private val BaseTypography = Typography()
+private val QrTypography = BaseTypography.copy(
+    titleLarge = BaseTypography.titleLarge.copy(fontWeight = FontWeight.Bold),
+    titleMedium = BaseTypography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+    titleSmall = BaseTypography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+)
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun MadhuQrTheme(
@@ -176,9 +202,21 @@ fun MadhuQrTheme(
         else -> LightSemanticColors
     }
 
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !effectiveDark
+                isAppearanceLightNavigationBars = !effectiveDark
+            }
+        }
+    }
+
     CompositionLocalProvider(LocalQrSemanticColors provides semantics) {
         MaterialTheme(
             colorScheme = colorScheme,
+            typography = QrTypography,
             content = content,
         )
     }

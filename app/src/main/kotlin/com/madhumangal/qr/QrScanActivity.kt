@@ -23,7 +23,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -56,27 +55,14 @@ class QrScanActivity : ComponentActivity() {
     private val screenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            val returnPi = QrReturnHelper.buildBalSafeReturnPendingIntent(this)
-            val delayMs = QrCaptureCountdownPrefs.loadEffectiveDelayMs(this)
-            val serviceIntent = Intent(this, QrProjectionService::class.java).apply {
-                putExtra(QrProjectionService.EXTRA_RESULT_CODE, result.resultCode)
-                putExtra(QrProjectionService.EXTRA_DATA_INTENT, result.data)
-                putExtra(QrProjectionService.EXTRA_RETURN_PENDING_INTENT, returnPi)
-                putExtra(QrProjectionService.EXTRA_COUNTDOWN_DELAY_MS, delayMs)
-            }
-            val started = runCatching { ContextCompat.startForegroundService(this, serviceIntent) }.isSuccess
-            if (started) {
-                uiState = uiState.copy(isDecoding = true, isFlagSecureSuspected = false, statusMessage = "Capturing underlying screen...")
-                // Only background after foreground consent & service handoff succeeded.
-                moveTaskToBack(true)
-            } else {
-                uiState = uiState.copy(isDecoding = false, statusMessage = "Unable to start screen capture service.")
-                showMessage("Unable to start screen capture service.")
-            }
-        } else {
-            uiState = uiState.copy(isDecoding = false, statusMessage = "Screen capture cancelled.")
-        }
+        QrScanActionsHelper.startProjectionFromActivityResult(
+            activity = this,
+            resultCode = result.resultCode,
+            data = result.data,
+            onStarted = { uiState = uiState.copy(isDecoding = true, isFlagSecureSuspected = false, statusMessage = "Capturing underlying screen...") },
+            onError = { msg -> uiState = uiState.copy(isDecoding = false, statusMessage = msg); showMessage(msg) },
+            onCancelled = { uiState = uiState.copy(isDecoding = false, statusMessage = "Screen capture cancelled.") },
+        )
     }
 
     private val overlayPermissionLauncher = registerForActivityResult(
@@ -96,17 +82,15 @@ class QrScanActivity : ComponentActivity() {
     ) { uri -> if (uri != null) decodeContentUriAsync(uri, sourceLabel = "Image") }
 
     private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-        if (requestCode == ShizukuAvailabilityResolver.DEFAULT_PERMISSION_REQUEST_CODE) {
-            val granted = grantResult == PackageManager.PERMISSION_GRANTED
-            refreshShizukuState()
-            val shouldSnap = pendingShizukuSnapAfterGrant
-            pendingShizukuSnapAfterGrant = false
-            if (granted) {
-                if (shouldSnap) executeBackgroundShizukuSnap()
-                else showMessage("Shizuku permission granted. Ready to snap.")
-            } else {
-                showMessage("Shizuku permission denied.")
-            }
+        if (requestCode != ShizukuAvailabilityResolver.DEFAULT_PERMISSION_REQUEST_CODE) return@OnRequestPermissionResultListener
+        val granted = grantResult == PackageManager.PERMISSION_GRANTED
+        refreshShizukuState()
+        val shouldSnap = pendingShizukuSnapAfterGrant
+        pendingShizukuSnapAfterGrant = false
+        when {
+            !granted -> showMessage("Shizuku permission denied.")
+            shouldSnap -> executeBackgroundShizukuSnap()
+            else -> showMessage("Shizuku permission granted. Ready to snap.")
         }
     }
 
@@ -126,40 +110,23 @@ class QrScanActivity : ComponentActivity() {
                     state = uiState,
                     snackbarHostState = snackbarHostState,
                     onPickScreenshot = ::launchScreenshotPicker,
-                    onScanScreen = ::launchScreenCaptureHandoff,
+                    onScanScreen = ::launchPrimaryScreenCapture,
+                    onContinueMediaProjectionFallback = ::launchScreenCaptureHandoff,
+                    onDismissFallbackPrompt = { uiState = uiState.copy(showFallbackPromptDialog = false) },
+                    onOpenAccessibilitySettings = { QrScanActionsHelper.openAccessibilitySettings(this, ::showMessage) },
+                    onTogglePredefinedTileInstant = ::togglePredefinedTileInstant,
                     onShizukuSnap = ::onShizukuActionClicked,
                     onPinQsTile = ::requestPinQuickSettingsTile,
                     onOpenCountdownSettings = { uiState = uiState.copy(showCountdownDialog = true) },
-                    onApplyCountdownPreset = { preset ->
-                        val updated = QrCaptureCountdownPrefs.savePreset(this, preset)
-                        uiState = uiState.copy(countdownConfig = updated)
-                        showMessage("Capture countdown set to ${updated.formatBadge()}.")
-                    },
-                    onApplyCustomCountdownMs = { raw ->
-                        QrCaptureCountdownPrefs.saveCustomMs(this, raw).also { validation ->
-                            if (validation is CustomDelayValidation.Valid) {
-                                val updated = QrCaptureCountdownPrefs.loadConfig(this)
-                                uiState = uiState.copy(countdownConfig = updated, customCountdownMs = validation.delayMs)
-                                showMessage("Capture countdown set to ${updated.formatBadge()}.")
-                            }
-                        }
-                    },
+                    onApplyCountdownPreset = ::applyCountdownPreset,
+                    onApplyCustomCountdownMs = ::applyCustomCountdownMs,
                     onDismissCountdownSettings = { uiState = uiState.copy(showCountdownDialog = false) },
                     onToggleFloatingTrigger = ::toggleFloatingTrigger,
                     onOpenShizukuSettings = { refreshShizukuState(); uiState = uiState.copy(showShizukuDialog = true) },
                     onDismissShizukuSettings = { uiState = uiState.copy(showShizukuDialog = false) },
                     onSelectShizukuPackage = { pkg -> ShizukuPackageResolver.selectPackage(this, pkg); refreshShizukuState() },
-                    onSaveCustomShizukuPackage = { raw ->
-                        ShizukuPackageResolver.saveCustomPackage(this, raw).onSuccess { saved ->
-                            refreshShizukuState()
-                            showMessage("Saved Shizuku package: $saved")
-                        }
-                    },
-                    onClearCustomShizukuPackage = {
-                        ShizukuPackageResolver.clearCustomPackage(this)
-                        refreshShizukuState()
-                        showMessage("Reset Shizuku package to auto-detect.")
-                    },
+                    onSaveCustomShizukuPackage = ::saveCustomShizukuPackage,
+                    onClearCustomShizukuPackage = ::clearCustomShizukuPackage,
                     onCopyPayload = { text, label, toast -> QrActionDispatcher.copyPayload(this, text, label, toast) },
                     onSharePayload = { text -> QrActionDispatcher.sharePayload(this, text) },
                     onOpenPayload = { parsed -> QrActionDispatcher.openInApp(this, parsed) },
@@ -194,6 +161,13 @@ class QrScanActivity : ComponentActivity() {
             }
         }
         handleIncomingIntent(intent)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                QrFloatingTriggerService.runningState.collect { active ->
+                    if (uiState.isFloatingTriggerActive != active) uiState = uiState.copy(isFloatingTriggerActive = active)
+                }
+            }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 QrCaptureResultBus.pendingOutcome.collect { pending ->
@@ -262,6 +236,59 @@ class QrScanActivity : ComponentActivity() {
         }
     }
 
+    private fun applyCountdownPreset(preset: QrCountdownPreset) {
+        val updated = QrCaptureCountdownPrefs.savePreset(this, preset)
+        QrScanActionsHelper.requestTileRefresh(this)
+        uiState = uiState.copy(countdownConfig = updated)
+        showMessage("Capture countdown set to ${updated.formatBadge()}.")
+    }
+
+    private fun applyCustomCountdownMs(raw: String): CustomDelayValidation =
+        QrCaptureCountdownPrefs.saveCustomMs(this, raw).also { validation ->
+            if (validation is CustomDelayValidation.Valid) {
+                val updated = QrCaptureCountdownPrefs.loadConfig(this)
+                QrScanActionsHelper.requestTileRefresh(this)
+                uiState = uiState.copy(countdownConfig = updated, customCountdownMs = validation.delayMs)
+                showMessage("Capture countdown set to ${updated.formatBadge()}.")
+            }
+        }
+
+    private fun saveCustomShizukuPackage(raw: String): Result<String> =
+        ShizukuPackageResolver.saveCustomPackage(this, raw).onSuccess { saved ->
+            refreshShizukuState()
+            showMessage("Saved Shizuku package: $saved")
+        }
+
+    private fun clearCustomShizukuPackage() {
+        ShizukuPackageResolver.clearCustomPackage(this)
+        refreshShizukuState()
+        showMessage("Reset Shizuku package to auto-detect.")
+    }
+
+    private fun togglePredefinedTileInstant(enabled: Boolean) {
+        QrCaptureCountdownPrefs.setPredefinedTileInstantCaptureEnabled(this, enabled)
+        QrScanActionsHelper.requestTileRefresh(this)
+        uiState = uiState.copy(usePredefinedTileInstant = enabled)
+        showMessage(
+            if (enabled) "QS tile will capture immediately on tap." else "QS tile will show delay dialog on tap.",
+        )
+    }
+
+    private fun launchPrimaryScreenCapture() {
+        when (QrCaptureRouter.resolvePrimaryEngine(this)) {
+            PrimaryCaptureEngine.ACCESSIBILITY_SCREENSHOT -> QrScanActionsHelper.launchAccessibilityCapture(
+                activity = this,
+                onStarting = { uiState = uiState.copy(isDecoding = true, isFlagSecureSuspected = false, statusMessage = "Capturing screen via Accessibility screenshot...") },
+                onUnavailable = {
+                    uiState = uiState.copy(isDecoding = false, statusMessage = "Accessibility screenshot disconnected; enable it or use fallback.")
+                    showMessage("Accessibility screenshot service is unavailable.")
+                },
+            )
+            PrimaryCaptureEngine.SHIZUKU_SCREENCAP -> executeBackgroundShizukuSnap()
+            PrimaryCaptureEngine.MEDIA_PROJECTION_FALLBACK -> uiState = uiState.copy(showFallbackPromptDialog = true)
+        }
+    }
+
     private fun launchScreenCaptureHandoff() {
         val captureIntent = QrScreenCaptureIntents.buildMediaProjectionConsentIntent(this)
         if (captureIntent == null) {
@@ -281,13 +308,7 @@ class QrScanActivity : ComponentActivity() {
             nowMs = SystemClock.elapsedRealtime(),
             backPressTracker = backPressTracker,
             onDismissModal = { updated -> uiState = updated },
-            onClearResults = {
-                uiState = uiState.copy(
-                    activeResults = emptyList(),
-                    isFlagSecureSuspected = false,
-                    statusMessage = "Offline & ready. Pick a screenshot or scan any app screen.",
-                )
-            },
+            onClearResults = { uiState = uiState.copy(activeResults = emptyList(), isFlagSecureSuspected = false, statusMessage = "Offline & ready. Pick a screenshot or scan any app screen.") },
             onShowExitToast = { Toast.makeText(this, "Press back again to exit", Toast.LENGTH_SHORT).show() },
             onExit = { finish() },
         )
@@ -344,24 +365,9 @@ class QrScanActivity : ComponentActivity() {
             launchedFromExternalScan = externalScan
             uiState = uiState.copy(canReturnToCaller = externalScan)
         }
-        when (val action = QrScanStateHelper.parseIncomingIntent(incoming, getString(R.string.flag_secure_notice))) {
-            IncomingQrIntentAction.OpenTileCountdownSettings -> uiState = uiState.copy(showCountdownDialog = true)
-            is IncomingQrIntentAction.FlagSecure ->
-                uiState = uiState.copy(isDecoding = false, isFlagSecureSuspected = true, statusMessage = action.message)
-            is IncomingQrIntentAction.PreDecoded -> {
-                QrScanStateHelper.recordResultsInHistory(historyStore, action.results, action.sourceLabel)
-                uiState = uiState.copy(
-                    isDecoding = false,
-                    isFlagSecureSuspected = false,
-                    activeResults = action.results,
-                    historyEntries = historyStore.getEntries(),
-                    statusMessage = action.detail,
-                )
-            }
-            is IncomingQrIntentAction.DecodeUri -> decodeContentUriAsync(action.uri, "Shared Image", action.returnToCaller)
-            is IncomingQrIntentAction.StatusOnly ->
-                uiState = uiState.copy(isDecoding = false, isFlagSecureSuspected = false, statusMessage = action.message)
-            IncomingQrIntentAction.None -> Unit
+        val action = QrScanStateHelper.parseIncomingIntent(incoming, getString(R.string.flag_secure_notice))
+        uiState = QrScanStateHelper.applyIncomingActionToUiState(uiState, action, historyStore) { uri, returnToCaller ->
+            decodeContentUriAsync(uri, "Shared Image", returnToCaller)
         }
     }
 

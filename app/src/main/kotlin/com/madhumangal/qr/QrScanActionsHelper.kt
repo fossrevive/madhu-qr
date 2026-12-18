@@ -7,11 +7,14 @@ package com.madhumangal.qr
 
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.service.quicksettings.TileService
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import com.madhumangal.qr.ui.QrThemePrefs
 import com.madhumangal.qr.ui.QrUiState
 import dev.madhu.contract.ScreenQrContract
@@ -22,6 +25,7 @@ import kotlinx.coroutines.withContext
 internal object QrScanActionsHelper {
 
     private const val SHIZUKU_MIN_BACKGROUND_DELAY_MS = 350L
+    private const val ACCESSIBILITY_BACKGROUND_SETTLE_MS = 350L
 
     fun buildUiStateSnapshot(
         context: Context,
@@ -30,9 +34,19 @@ internal object QrScanActionsHelper {
         includeTheme: Boolean,
     ): QrUiState {
         val snapshot = ShizukuAvailabilityResolver.queryDetailedStatus(context)
+        val a11yReady = QrScreenshotAccessibilityService.isReady()
+        val a11yEnabled = a11yReady || QrScreenshotAccessibilityService.isEnabledInSettings(context)
+        val primaryEngine = QrCaptureRouter.resolvePrimaryEngine(
+            isAccessibilityReady = a11yReady,
+            isShizukuReady = snapshot.state == ShizukuAvailabilityState.INSTALLED_ALIVE_GRANTED,
+        )
         return current.copy(
             historyEntries = historyStore.getEntries(),
             isHistoryPaused = historyStore.isPaused(),
+            primaryCaptureEngine = primaryEngine,
+            isAccessibilitySupported = QrScreenshotAccessibilityService.isSupported(),
+            isAccessibilityEnabled = a11yEnabled,
+            usePredefinedTileInstant = QrCaptureCountdownPrefs.isPredefinedTileInstantCaptureEnabled(context),
             shizukuState = snapshot.state,
             shizukuStatus = snapshot,
             countdownConfig = QrCaptureCountdownPrefs.loadConfig(context),
@@ -128,5 +142,81 @@ internal object QrScanActionsHelper {
             runCatching { activity.startActivity(QrReturnHelper.buildReturnToAppIntent(activity)) }
         }
         QrReturnHelper.scheduleFallbackNotificationIfBackground(activity, outcome, "Shizuku Snap")
+    }
+
+    fun requestTileRefresh(context: Context) {
+        runCatching {
+            TileService.requestListeningState(context, ComponentName(context, QrTileService::class.java))
+        }
+    }
+
+    fun openAccessibilitySettings(context: Context, onMessage: (String) -> Unit) {
+        if (!QrScreenshotAccessibilityService.isSupported()) {
+            onMessage("Accessibility screenshot requires Android 11 or newer.")
+            return
+        }
+        val targeted = QrScreenshotAccessibilityService.buildAccessibilitySettingsIntent(context)
+        val launched = runCatching { context.startActivity(targeted) }.isSuccess
+        if (!launched) {
+            runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }.onFailure {
+                onMessage("Unable to open Accessibility Settings on this device.")
+            }
+        }
+    }
+
+    fun launchAccessibilityCapture(
+        activity: Activity,
+        onStarting: () -> Unit,
+        onUnavailable: () -> Unit,
+    ) {
+        if (!QrScreenshotAccessibilityService.isReady()) {
+            onUnavailable()
+            return
+        }
+        val returnPi = QrReturnHelper.buildBalSafeReturnPendingIntent(activity)
+        val delayMs = maxOf(
+            ACCESSIBILITY_BACKGROUND_SETTLE_MS,
+            QrCaptureCountdownPrefs.loadEffectiveDelayMs(activity),
+        )
+        onStarting()
+        Toast.makeText(activity, "Capturing underlying screen...", Toast.LENGTH_SHORT).show()
+        activity.moveTaskToBack(true)
+        val started = QrScreenshotAccessibilityService.captureSingleFrame(
+            delayMs = delayMs,
+            collapseShadeFirst = false,
+            returnPendingIntent = returnPi,
+            sourceLabel = "Accessibility Screenshot",
+        )
+        if (!started) {
+            onUnavailable()
+        }
+    }
+
+    fun startProjectionFromActivityResult(
+        activity: Activity,
+        resultCode: Int,
+        data: Intent?,
+        onStarted: () -> Unit,
+        onError: (String) -> Unit,
+        onCancelled: () -> Unit,
+    ) {
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            onCancelled()
+            return
+        }
+        val returnPi = QrReturnHelper.buildBalSafeReturnPendingIntent(activity)
+        val delayMs = QrCaptureCountdownPrefs.loadEffectiveDelayMs(activity)
+        val serviceIntent = Intent(activity, QrProjectionService::class.java).apply {
+            putExtra(QrProjectionService.EXTRA_RESULT_CODE, resultCode)
+            putExtra(QrProjectionService.EXTRA_DATA_INTENT, data)
+            putExtra(QrProjectionService.EXTRA_RETURN_PENDING_INTENT, returnPi)
+            putExtra(QrProjectionService.EXTRA_COUNTDOWN_DELAY_MS, delayMs)
+        }
+        if (runCatching { ContextCompat.startForegroundService(activity, serviceIntent) }.isSuccess) {
+            onStarted()
+            activity.moveTaskToBack(true)
+        } else {
+            onError("Unable to start screen capture service.")
+        }
     }
 }

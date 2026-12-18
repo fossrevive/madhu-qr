@@ -86,6 +86,9 @@ object ShizukuAvailabilityResolver {
         return resolveState(installed, alive, granted)
     }
 
+    fun isReadySilently(context: Context): Boolean =
+        queryCurrentState(context) == ShizukuAvailabilityState.INSTALLED_ALIVE_GRANTED
+
     fun queryDetailedStatus(context: Context): ShizukuStatusSnapshot {
         val prefs = ShizukuPackageResolver.loadPreferences(context)
         val binderAlive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)

@@ -35,7 +35,7 @@ FORBIDDEN_QR_PERMISSIONS = (
     "android.permission.WRITE_EXTERNAL_STORAGE",
     "android.permission.READ_MEDIA_IMAGES",
     "android.permission.INTERNET",
-    "android.permission.BIND_ACCESSIBILITY_SERVICE",
+    "android.permission.QUERY_ALL_PACKAGES",
 )
 
 
@@ -107,6 +107,27 @@ def _check_manifest_and_permissions(root: pathlib.Path) -> list[str]:
         errors.append("AndroidManifest.xml must declare <queries> for mailto: SENDTO")
     android_ns = "{http://schemas.android.com/apk/res/android}"
     tree = ET.fromstring(text)
+    for uses_perm in tree.findall(".//uses-permission"):
+        perm_name = uses_perm.attrib.get(f"{android_ns}name", "")
+        if perm_name == "android.permission.BIND_ACCESSIBILITY_SERVICE":
+            errors.append("Manifest must not request BIND_ACCESSIBILITY_SERVICE via <uses-permission>")
+    for svc in tree.findall(".//service"):
+        svc_perm = svc.attrib.get(f"{android_ns}permission", "")
+        svc_name = svc.attrib.get(f"{android_ns}name", "")
+        if svc_perm == "android.permission.BIND_ACCESSIBILITY_SERVICE" and svc_name != ".QrScreenshotAccessibilityService":
+            errors.append(f"Unexpected service using BIND_ACCESSIBILITY_SERVICE: {svc_name!r}")
+    a11y_xml = root / "app" / "src" / "main" / "res" / "xml" / "qr_screenshot_accessibility_service.xml"
+    if not a11y_xml.is_file():
+        errors.append("Missing res/xml/qr_screenshot_accessibility_service.xml")
+    else:
+        a11y_text = a11y_xml.read_text(encoding="utf-8")
+        if 'android:canTakeScreenshot="true"' not in a11y_text:
+            errors.append("Accessibility config must declare android:canTakeScreenshot=\"true\"")
+        if 'android:canRetrieveWindowContent="false"' not in a11y_text:
+            errors.append("Accessibility config must explicitly set android:canRetrieveWindowContent=\"false\"")
+        for invasive in ('canRetrieveWindowContent="true"', "flagRetrieveInteractiveWindows", "flagReportViewIds"):
+            if invasive in a11y_text:
+                errors.append(f"Invasive accessibility capability forbidden: {invasive}")
     for provider in tree.findall(".//provider"):
         auth = provider.attrib.get(f"{android_ns}authorities", "")
         if "${applicationId}" not in auth:

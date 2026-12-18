@@ -4,10 +4,10 @@ Standalone, zero-permission Android screen & image QR decoder (`io.github.fossre
 
 ## Capabilities
 - **ZXing 3.5.3 Offline Multi-QR Decoder**: Decodes QR codes and barcodes strictly in memory.
-- **Zero Invasive Permissions**: No `CAMERA`, `STORAGE`, `INTERNET`, or `AccessibilityService`.
+- **Zero Invasive Permissions**: No `CAMERA`, `STORAGE`, or `INTERNET`; optional screenshot-only `AccessibilityService` (`canRetrieveWindowContent="false"`, `canTakeScreenshot="true"`).
 - **Entry Points**:
   - `VoiceInteractionSession` / `madhu-assistant` in-RAM `ContentProvider.openPipeHelper` PNG pipe (`dev.madhu.action.SCAN_SCREEN_QR`)
-  - Quick Settings Tile (`QrTileService`) one-shot `MediaProjection` with explicit `FLAG_SECURE` notice
+  - Quick Settings Tile (`QrTileService`) using zero-popup Accessibility Screenshot or Shizuku first, native `showDialog` delay picker (or instant predefined tap toggle), and explicit `MediaProjection` fallback with `FLAG_SECURE` notice
   - Optional `Shizuku` `screencap -p` hook
   - Standard `android.intent.action.SEND` (`image/*`) share target
 - **In-App Suggestions Box**: Zero-permission `mailto:` trigger (configured via single-variable `FEEDBACK_EMAIL`) plus Telegram/GitHub/Copy handoff.

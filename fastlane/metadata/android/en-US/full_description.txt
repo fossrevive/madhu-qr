@@ -1,7 +1,8 @@
 Madhu QR is a tiny, zero-permission FOSS screen and image QR/barcode decoder licensed under GPL-3.0-or-later.
 
 Key features:
-* Zero invasive permissions: No CAMERA, no STORAGE, no INTERNET, and no AccessibilityService.
-* Multiple capture entry points: VoiceInteractionSession PNG pipe, Quick Settings Tile MediaProjection (with explicit FLAG_SECURE notice), optional Shizuku screencap hook, and standard Android Share image support.
+* Zero invasive permissions: No CAMERA, no STORAGE, and no INTERNET permissions.
+* Zero-popup screenshot capture: Optional 1-time Android 11+ Accessibility screenshot toggle (zero window/text reading) or Shizuku screencap, with MediaProjection as explicit fallback.
+* Multiple entry points: Quick Settings Tile (with native delay modal or instant predefined mode), bottom-right floating trigger, VoiceInteractionSession PNG pipe, and Android Share image support.
 * Offline ZXing 3.5.3 decoding: Multi-QR and inverted-QR detection strictly in RAM.
 * Zero-permission Suggestions Box: Structured feedback with optional non-PII device diagnostics via mailto:, Telegram, or GitHub.

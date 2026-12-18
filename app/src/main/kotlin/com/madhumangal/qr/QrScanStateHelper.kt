@@ -116,6 +116,7 @@ internal object QrScanStateHelper {
             uiState.showThemeDialog -> onDismissModal(uiState.copy(showThemeDialog = false))
             uiState.showCountdownDialog -> onDismissModal(uiState.copy(showCountdownDialog = false))
             uiState.showShizukuDialog -> onDismissModal(uiState.copy(showShizukuDialog = false))
+            uiState.showFallbackPromptDialog -> onDismissModal(uiState.copy(showFallbackPromptDialog = false))
             uiState.showSuggestionsSheet -> onDismissModal(uiState.copy(showSuggestionsSheet = false))
             uiState.showTileGuideDialog -> onDismissModal(uiState.copy(showTileGuideDialog = false))
             launchedFromExternalScan -> onExit()
@@ -123,5 +124,33 @@ internal object QrScanStateHelper {
             backPressTracker.onBackPressed(nowMs) -> onExit()
             else -> onShowExitToast()
         }
+    }
+
+    fun applyIncomingActionToUiState(
+        current: QrUiState,
+        action: IncomingQrIntentAction,
+        historyStore: QrScanHistoryStore,
+        onDecodeUri: (Uri, Boolean) -> Unit,
+    ): QrUiState = when (action) {
+        IncomingQrIntentAction.OpenTileCountdownSettings -> current.copy(showCountdownDialog = true)
+        is IncomingQrIntentAction.FlagSecure ->
+            current.copy(isDecoding = false, isFlagSecureSuspected = true, statusMessage = action.message)
+        is IncomingQrIntentAction.PreDecoded -> {
+            recordResultsInHistory(historyStore, action.results, action.sourceLabel)
+            current.copy(
+                isDecoding = false,
+                isFlagSecureSuspected = false,
+                activeResults = action.results,
+                historyEntries = historyStore.getEntries(),
+                statusMessage = action.detail,
+            )
+        }
+        is IncomingQrIntentAction.DecodeUri -> {
+            onDecodeUri(action.uri, action.returnToCaller)
+            current
+        }
+        is IncomingQrIntentAction.StatusOnly ->
+            current.copy(isDecoding = false, isFlagSecureSuspected = false, statusMessage = action.message)
+        IncomingQrIntentAction.None -> current
     }
 }

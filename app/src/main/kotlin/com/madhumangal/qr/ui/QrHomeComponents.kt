@@ -6,13 +6,9 @@
 package com.madhumangal.qr.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,26 +16,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.ImageSearch
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -54,16 +43,31 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.madhumangal.qr.QrCountdownConfig
-import com.madhumangal.qr.ShizukuAvailabilityState
-import com.madhumangal.qr.ShizukuStatusSnapshot
+import com.madhumangal.qr.PrimaryCaptureEngine
 
 @Composable
-fun PrivacyStatusStrip(statusMessage: String, isDecoding: Boolean) {
+fun PrivacyStatusStrip(
+    statusMessage: String,
+    isDecoding: Boolean,
+    captureEngine: PrimaryCaptureEngine,
+) {
+    val semantics = LocalQrSemanticColors.current
+    val badgeBg = if (captureEngine.isZeroPopup) {
+        semantics.badgeContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val badgeFg = if (captureEngine.isZeroPopup) {
+        semantics.onBadgeContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -83,10 +87,32 @@ fun PrivacyStatusStrip(statusMessage: String, isDecoding: Boolean) {
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = badgeBg,
+                ) {
+                    Text(
+                        text = when (captureEngine) {
+                            PrimaryCaptureEngine.ACCESSIBILITY_SCREENSHOT -> "Screenshot"
+                            PrimaryCaptureEngine.SHIZUKU_SCREENCAP -> "Shizuku"
+                            PrimaryCaptureEngine.MEDIA_PROJECTION_FALLBACK -> "Cast Fallback"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = badgeFg,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
             }
         }
         if (isDecoding) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(999.dp)),
+            )
         }
     }
 }
@@ -120,102 +146,91 @@ fun FlagSecureWarningBanner() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HeroActionHub(
-    countdownConfig: QrCountdownConfig,
-    isFloatingTriggerActive: Boolean,
-    themeMode: QrThemeMode,
+    captureEngine: PrimaryCaptureEngine,
+    usePredefinedTileInstant: Boolean,
     onPickScreenshot: () -> Unit,
     onScanScreen: () -> Unit,
     onPinQsTile: () -> Unit,
-    onOpenCountdownSettings: () -> Unit,
-    onToggleFloatingTrigger: () -> Unit,
-    onOpenThemePicker: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Button(
-            onClick = onScanScreen,
-            shape = RoundedCornerShape(20.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp),
+    val primarySubtitle = when (captureEngine) {
+        PrimaryCaptureEngine.ACCESSIBILITY_SCREENSHOT ->
+            "Zero-popup screenshot • instant & offline"
+        PrimaryCaptureEngine.SHIZUKU_SCREENCAP ->
+            "Zero-popup Shizuku snap • instant & offline"
+        PrimaryCaptureEngine.MEDIA_PROJECTION_FALLBACK ->
+            "Screen-cast fallback • enable Screenshot below to skip popup"
+    }
+
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(12.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.QrCodeScanner,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Capture Screen QR",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Button(
+                onClick = onScanScreen,
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(62.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.QrCodeScanner,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
                 )
-                Text(
-                    text = "Single-frame scan • auto-returns with result",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.86f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Capture Screen QR",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = primarySubtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                ActionHubTile(
+                    title = "Pick Screenshot",
+                    subtitle = "Zero storage perms",
+                    icon = Icons.Rounded.ImageSearch,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    onClick = onPickScreenshot,
+                    modifier = Modifier.weight(1f),
+                )
+                ActionHubTile(
+                    title = "Add QS Tile",
+                    subtitle = if (usePredefinedTileInstant) "Instant tap • hold delay" else "Dialog on tap • hold delay",
+                    icon = Icons.Rounded.DashboardCustomize,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    onClick = onPinQsTile,
+                    modifier = Modifier.weight(1f),
                 )
             }
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            ActionHubTile(
-                title = "Pick Screenshot",
-                subtitle = "Zero storage perms",
-                icon = Icons.Rounded.ImageSearch,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                onClick = onPickScreenshot,
-                modifier = Modifier.weight(1f),
-            )
-            ActionHubTile(
-                title = "Add QS Tile",
-                subtitle = "Tap scan • hold delay",
-                icon = Icons.Rounded.DashboardCustomize,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                onClick = onPinQsTile,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            CompactOptionPill(
-                label = "Delay: ${countdownConfig.formatBadge()}",
-                icon = Icons.Rounded.Timer,
-                highlighted = countdownConfig.delayMs > 0L,
-                onClick = onOpenCountdownSettings,
-            )
-            CompactOptionPill(
-                label = if (isFloatingTriggerActive) "Floating: On" else "Floating: Off",
-                icon = Icons.Rounded.PictureInPictureAlt,
-                highlighted = isFloatingTriggerActive,
-                onClick = onToggleFloatingTrigger,
-            )
-            CompactOptionPill(
-                label = "Theme: ${themeMode.label}",
-                icon = Icons.Rounded.Palette,
-                highlighted = false,
-                onClick = onOpenThemePicker,
-            )
         }
     }
 }
@@ -231,18 +246,18 @@ private fun ActionHubTile(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = containerColor,
         contentColor = contentColor,
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(21.dp),
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
@@ -259,119 +274,6 @@ private fun ActionHubTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-}
-
-@Composable
-private fun CompactOptionPill(
-    label: String,
-    icon: ImageVector,
-    highlighted: Boolean,
-    onClick: () -> Unit,
-) {
-    val container = if (highlighted) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val content = if (highlighted) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val borderColor = if (highlighted) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
-
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = container,
-        contentColor = content,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-        ) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(15.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-fun CompactShizukuChipRow(
-    snapshot: ShizukuStatusSnapshot,
-    onActionClick: () -> Unit,
-    onOpenSettings: () -> Unit,
-) {
-    val semantics = LocalQrSemanticColors.current
-    val (dotColor, summary) = when (snapshot.state) {
-        ShizukuAvailabilityState.INSTALLED_ALIVE_GRANTED ->
-            semantics.successAccent to "Ready • Tap for instant Snap"
-        ShizukuAvailabilityState.INSTALLED_ALIVE_UNGRANTED ->
-            semantics.warningAccent to "Tap to grant permission"
-        ShizukuAvailabilityState.INSTALLED_STOPPED ->
-            MaterialTheme.colorScheme.onSurfaceVariant to "Stopped • Optional"
-        ShizukuAvailabilityState.NOT_INSTALLED ->
-            MaterialTheme.colorScheme.outline to "Optional • Not installed"
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onActionClick),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(dotColor),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.Rounded.Bolt,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "Shizuku: $summary",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = "Configure Shizuku package",
-                    modifier = Modifier.size(17.dp),
-                )
-            }
         }
     }
 }

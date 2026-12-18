@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
@@ -96,6 +97,7 @@ fun CountdownSettingsDialog(
                                 index = index,
                                 count = QrCountdownPreset.entries.size,
                             ),
+                            icon = {},
                             border = BorderStroke(
                                 1.dp,
                                 if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
@@ -109,6 +111,7 @@ fun CountdownSettingsDialog(
                             label = {
                                 Text(
                                     text = preset.label,
+                                    style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
@@ -318,5 +321,74 @@ private fun PackageFilterChip(
         onClick = onClick,
         leadingIcon = leading,
         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+    )
+}
+
+@Composable
+fun MediaProjectionFallbackDialog(
+    isAccessibilitySupported: Boolean,
+    onEnableAccessibilityScreenshot: () -> Unit,
+    onContinueFallback: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(imageVector = Icons.Rounded.Cast, contentDescription = null) },
+        title = { Text("Screen Cast Fallback", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (isAccessibilitySupported) {
+                        "Neither 1-time Accessibility Screenshot nor Shizuku is enabled, so Android will ask \"Start recording or casting?\"."
+                    } else {
+                        "Shizuku is not active on this Android < 11 device, so Android will ask \"Start recording or casting?\"."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (isAccessibilitySupported) {
+                    Text(
+                        text = "Tip: Enabling Madhu QR Screenshot once in Accessibility Settings eliminates this system popup completely (zero window or text reading).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (isAccessibilitySupported) {
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onEnableAccessibilityScreenshot()
+                    },
+                ) {
+                    Text("Enable Screenshot")
+                }
+            } else {
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onContinueFallback()
+                    },
+                ) {
+                    Text("Continue")
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (isAccessibilitySupported) {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onContinueFallback()
+                        },
+                    ) {
+                        Text("Use Fallback")
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
     )
 }

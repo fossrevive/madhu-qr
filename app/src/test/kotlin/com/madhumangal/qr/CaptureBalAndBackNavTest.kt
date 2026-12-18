@@ -317,5 +317,18 @@ class CaptureBalAndBackNavTest {
             onExit = {},
         )
         assertFalse(updated?.showShizukuDialog ?: true)
+
+        updated = null
+        QrScanStateHelper.resolveBackNavigation(
+            uiState = QrUiState(showFallbackPromptDialog = true),
+            launchedFromExternalScan = false,
+            nowMs = 300L,
+            backPressTracker = tracker,
+            onDismissModal = { updated = it },
+            onClearResults = {},
+            onShowExitToast = {},
+            onExit = {},
+        )
+        assertFalse(updated?.showFallbackPromptDialog ?: true)
     }
 }
